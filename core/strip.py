@@ -65,7 +65,7 @@ Two limitations, surfaced rather than hidden:
 from __future__ import annotations
 
 import calendar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from .contracts import add_month, effective_date
@@ -209,6 +209,21 @@ def _effective_months(meetings: list[Meeting]) -> dict[date, list[tuple[Meeting,
         out.setdefault(date(eff.year, eff.month, 1), []).append((m, eff))
     for rows in out.values():
         rows.sort(key=lambda t: t[1])
+    return out
+
+
+def quotes_on(quotes, closes, day: date) -> list:
+    """The strip as it settled on `day`: each quote re-priced at its contract's
+    last settlement on or before that day, `closes` keyed by symbol (the app's
+    own kept settlements, `data.asx_snapshots`). A contract with no settlement
+    by then is left out, never carried at today's price."""
+    out = []
+    for q in quotes:
+        rows = [(d, p) for d, p in closes.get(q.symbol, ()) if d <= day]
+        if rows:
+            when, price = max(rows)
+            out.append(replace(q, price=price, asof=when, change_one_day=None,
+                               source="settlement"))
     return out
 
 
