@@ -29,7 +29,8 @@ meeting, so a meeting can be bookmarked.
 | RBA table F1 | daily cash rate target, AONIA, BBSW 1/3/6-month | no |
 | RBA table H5 | labour force, unemployment level, job vacancies | no |
 | ABS Labour Force | unemployment, underemployment, youth rates (Excel time series) | no |
-| ABS Labour Force Detailed | unemployed by duration of job search; months with current employer | no |
+| ABS Labour Force UDJ1 | unemployed by duration of job search, by state (summed to national) | no |
+| ABS Labour Force Detailed (ceased Mar 2026) | duration of job search to Mar 2026 (Table 14a); months with current employer, the job-switching proxy, to the Feb 2026 quarter (Table 17, no successor) | no |
 | ABS Labour Force LMS1 | gross flows — every status transition, month to month | no |
 | RBA table H4 | wage price index, quarterly and year-ended | no |
 | ABS CPI table 18 | quarterly expenditure-class indexes, index-point contributions | no |
