@@ -29,7 +29,7 @@ from typing import Iterable, Mapping, Sequence, TypeVar
 
 MARKET = "market"                  # daily rates and settlements: public the next day
 LABOUR_FORCE = "labour_force"      # ABS Labour Force, monthly
-LF_DETAILED = "lf_detailed"        # LF Detailed and the gross flows, a week later
+LF_DETAILED = "lf_detailed"        # gross flows, duration: LF Detailed to Mar 2026
 CPI_MONTHLY = "cpi_monthly"        # ABS monthly CPI
 CPI_QUARTERLY = "cpi_quarterly"    # ABS quarterly CPI
 WPI = "wpi"                        # ABS Wage Price Index
@@ -49,13 +49,18 @@ LABOUR_ACCOUNT = "labour_account"  # ABS Labour Account (filled jobs), quarterly
 PRIVATE_MONTHLY = "private_monthly"  # pasted commercial monthlies (ANZ, CoreLogic)
 SEED = "seed"                      # a seeded reading dated at its vintage
 
+#: LF Detailed's last release carried March 2026. From April 2026 data the
+#: ABS ships its tables (the LMS1 gross flows, the UDJ1 duration pivot) in the
+#: Labour Force release itself, so they print on the Labour Force day.
+LF_CONSOLIDATED = date(2026, 4, 1)
+
 QUARTERLY = {CPI_QUARTERLY, WPI, NATIONAL_ACCOUNTS, CAPEX, CONSTRUCTION, PPI, EXPECTATIONS,
              LENDING, LABOUR_ACCOUNT}
 
 #: Each family's name as a reader knows it.
 LABEL = {
     MARKET: "ASX and RBA daily rates", LABOUR_FORCE: "Labour Force",
-    LF_DETAILED: "LF Detailed, gross flows", CPI_MONTHLY: "CPI, monthly",
+    LF_DETAILED: "Gross flows and duration (LF Detailed to Mar 2026)", CPI_MONTHLY: "CPI, monthly",
     CPI_QUARTERLY: "CPI, quarterly", WPI: "Wage Price Index",
     NATIONAL_ACCOUNTS: "National accounts (GDP, H1, H2)", CAPEX: "Private capex",
     CONSTRUCTION: "Construction work done", PPI: "Producer prices",
@@ -70,7 +75,8 @@ LABEL = {
 RULE_TEXT = {
     MARKET: "the next day",
     LABOUR_FORCE: "exact from Dec 2019 (ABS release pages); else the 28th of the next month",
-    LF_DETAILED: "a week after the Labour Force (exact + 7 days); else the 7th of month +2",
+    LF_DETAILED: ("with the Labour Force from Apr 2026 data; before, a week after it "
+                  "(exact + 7 days), else the 7th of month +2"),
     CPI_MONTHLY: "end of the next month (published the last Wednesday)",
     CPI_QUARTERLY: "end of the month after the quarter (published the last Wednesday)",
     WPI: "end of the 2nd month after the quarter (published mid-month)",
@@ -120,6 +126,8 @@ def public_on(family: str, d: date, exact_lf: Mapping[date, date] | None = None)
     if family == LABOUR_FORCE:
         return exact.get(m) or _day(_add_months(m, 1), 28)
     if family == LF_DETAILED:
+        if m >= LF_CONSOLIDATED:
+            return public_on(LABOUR_FORCE, d, exact_lf)
         hit = exact.get(m)
         return hit + timedelta(days=7) if hit else _day(_add_months(m, 2), 7)
     if family == CPI_MONTHLY:

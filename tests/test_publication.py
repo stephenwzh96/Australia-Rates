@@ -62,7 +62,7 @@ def test_rules_are_never_earlier_than_a_known_release(family, ref, released):
 def test_exact_labour_force_days_win():
     exact = {date(2026, 8, 1): date(2026, 9, 24)}
     assert pub.public_on(pub.LABOUR_FORCE, date(2026, 8, 1), exact) == date(2026, 9, 24)
-    assert pub.public_on(pub.LF_DETAILED, date(2026, 8, 1), exact) == date(2026, 10, 1)
+    assert pub.public_on(pub.LF_DETAILED, date(2026, 8, 1), exact) == date(2026, 9, 24)
 
 
 def test_a_quarter_dated_either_end_lands_on_one_rule():
@@ -150,3 +150,13 @@ def test_a_revised_series_is_replaced_whole_never_spliced(tmp_path, monkeypatch)
 
 def test_every_family_has_a_reader_facing_name():
     assert set(pub.LABEL) == set(pub.RULE_TEXT)
+
+
+def test_lf_detailed_tables_print_with_the_labour_force_from_april_2026():
+    """LF Detailed ceased with March 2026; its gross flows and duration tables
+    ship in the Labour Force release from April 2026 data."""
+    exact = {date(2026, 3, 1): date(2026, 4, 16), date(2026, 10, 1): date(2026, 11, 13)}
+    assert pub.public_on(pub.LF_DETAILED, date(2026, 3, 1), exact) == date(2026, 4, 23)
+    assert pub.public_on(pub.LF_DETAILED, date(2026, 10, 1), exact) == date(2026, 11, 13)
+    assert (pub.public_on(pub.LF_DETAILED, date(2026, 11, 1))
+            == pub.public_on(pub.LABOUR_FORCE, date(2026, 11, 1)))

@@ -467,7 +467,10 @@ def test_a_carried_month_waits_on_the_labour_force_not_its_survey(data):
     cut = labor.through_month(data, OCT)
     labels = [label for label, _, _ in tab._waiting_on(cut, OCT, 12, NOV, LIGHT)]
     assert not any(label.startswith(labor.BY_KEY["wpi"].release) for label in labels)
-    lf = sum(labor.BY_KEY[k].lag_days == labor.LAG_LABOUR_FORCE for k in labor.gating_months(cut))
+    # Gross flows and duration print with the Labour Force from April 2026 data.
+    nxt = labor.month_after(OCT)
+    lf = sum(labor.BY_KEY[k].lag_for(nxt) == labor.LAG_LABOUR_FORCE
+             for k in labor.gating_months(cut))
     assert f"{labor.RELEASE_NAMES[labor.LAG_LABOUR_FORCE]} ×{lf + 1}" in labels
     # November's vacancy survey is a survey month: it still waits on its own release.
     assert any(label.startswith(labor.BY_KEY["vac"].release) for label in labels)

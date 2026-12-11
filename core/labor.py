@@ -50,7 +50,7 @@ FLAT_BAND_PCT = 2.0
 # Days from an observation's reference month (first of the month) to the day
 # it prints. Each release family has its own lag, so the lag names the release.
 LAG_LABOUR_FORCE = 48       # month M -> Thursday of the third week of M+1
-LAG_LF_DETAILED = 56        # LFD and the gross flows, a week after the headline
+LAG_LF_DETAILED = 56        # LF Detailed, a week after the headline (to Mar 2026)
 LAG_VACANCIES = 66          # mid-quarter survey month -> early in the month after next
 LAG_NAB = 40                # NAB monthly business survey, second week of M+1
 LAG_SENTIMENT = 9           # Westpac-MI, second Tuesday of the month itself
@@ -97,10 +97,21 @@ class Indicator:
         true of a monthly series)."""
         return not self.quarterly or (m.month - 1) % 3 + 1 == self.quarterly
 
+    def lag_for(self, month: date) -> int:
+        """Days from `month` to its print. LF Detailed's tables print with the
+        Labour Force from April 2026 data (`publication.LF_CONSOLIDATED`)."""
+        if self.lag_days == LAG_LF_DETAILED and month >= pub.LF_CONSOLIDATED:
+            return LAG_LABOUR_FORCE
+        return self.lag_days
+
+    def release_for(self, month: date) -> str:
+        """The release `month` prints in, e.g. "Labour Force"."""
+        return RELEASE_NAMES[self.lag_for(month)]
+
     @property
     def release(self) -> str:
-        """The release this indicator prints in, e.g. "Labour Force"."""
-        return RELEASE_NAMES[self.lag_days]
+        """The release this indicator prints in now (LF Detailed has ceased)."""
+        return self.release_for(pub.LF_CONSOLIDATED)
 
 
 INDICATORS: tuple[Indicator, ...] = (
@@ -248,7 +259,7 @@ def published(rows: list[tuple[date, float]], ind: Indicator,
     if as_of is None:
         return rows
     return [(d, v) for d, v in rows
-            if d + timedelta(days=ind.lag_days) <= as_of]
+            if d + timedelta(days=ind.lag_for(d)) <= as_of]
 
 
 #: Past releases a projected next date is built from, when the source files no

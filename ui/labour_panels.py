@@ -245,7 +245,7 @@ def _due(ind: labor.Indicator, month: date) -> date:
     """Roughly when `ind` prints `month`: its release lag on from the month
     -- from the survey month, for a quarterly survey's carried month."""
     ref = labor.survey_month(month, ind.quarterly) if ind.quarterly else month
-    return ref + timedelta(days=ind.lag_days)
+    return ref + timedelta(days=ind.lag_for(ref))
 
 
 def _waiting_on(live, month, window: int, as_of: date, P) -> list[tuple[str, str, str | None]]:
@@ -265,7 +265,7 @@ def _waiting_on(live, month, window: int, as_of: date, P) -> list[tuple[str, str
                 release = labor.RELEASE_NAMES[labor.LAG_LABOUR_FORCE]
                 due = nxt + timedelta(days=labor.LAG_LABOUR_FORCE)
             else:
-                release, due = ind.release, _due(ind, nxt)
+                release, due = ind.release_for(nxt), _due(ind, nxt)
             pending.setdefault(release, []).append(due)
     if not pending:
         return [(f"{nxt:%b %Y}", "complete", P.good)]
@@ -288,7 +288,7 @@ def _awaiting(nowcast: labor_nowcast.Nowcast | None) -> dict[str, str]:
     for key in nowcast.keys():
         ind = labor.BY_KEY[key]
         first = min(nowcast.estimates[key])
-        out[key] = f"{ind.release}, ≈ {_due(ind, first):%a %d %b}"
+        out[key] = f"{ind.release_for(first)}, ≈ {_due(ind, first):%a %d %b}"
     return out
 
 
