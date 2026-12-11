@@ -378,3 +378,18 @@ def test_enough_kept_days_build_every_axis_history_off_the_settlements(monkeypat
         for node in mx.nodes:
             assert hist["series"][node.key][-1][1] == pytest.approx(node.rate)
         assert hist["series"][ms.SPOT_KEY][0][0] < AS_OF          # today is the live dot
+
+
+def test_an_unpriced_trade_leaves_the_read_on_the_strips_own_move():
+    """An unpriced sidebar trade is only a default: the timing and count lines
+    follow the way the strip leans (hikes, here) until the trade is priced."""
+    desk = ('"move": "cut", "side": "fade", "words": "fade 25bp cut", '
+            '"meeting": "2027-02-09"')
+    unpriced = GRID.replace('accrual="ACCRUAL NOTE")',
+                            'accrual="ACCRUAL NOTE", desk={' + desk + ', "priced": False})')
+    priced = GRID.replace('accrual="ACCRUAL NOTE")',
+                          'accrual="ACCRUAL NOTE", desk={' + desk + ', "priced": True})')
+    lines = next(m for m in _md(_run(unpriced)) if "dx-next" in m)
+    assert "one hike fewer" in lines and "one cut fewer" not in lines
+    lines = next(m for m in _md(_run(priced)) if "dx-next" in m)
+    assert "one cut fewer" in lines                   # a priced trade's own move

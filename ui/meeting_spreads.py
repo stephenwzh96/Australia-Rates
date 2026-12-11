@@ -97,7 +97,7 @@ def desk_of(M) -> dict | None:
         return None
     try:
         return {"move": M.move_direction, "side": M.level_side, "words": M.trade_words,
-                "meeting": M.meeting.key}
+                "meeting": M.meeting.key, "priced": M.points is not None}
     except AttributeError:
         return None
 
@@ -990,9 +990,12 @@ def band_parts(mx, history: dict | None, i: int, j: int, size: float = 25.0,
     cs = ms.carries(mx, i, j)
     if not cs:
         return None
-    # Carry is quoted per the move the trade's quote measures -- a hold's
-    # `against` -- and, with no trade, the way the whole strip leans.
-    d = ((1 if desk["move"] == "hike" else -1) if desk and desk.get("move") in ("hike", "cut")
+    # Carry is quoted per the move a PRICED trade's quote measures -- a hold's
+    # `against` -- and otherwise the way the whole strip leans. The sidebar's
+    # unpriced default (a hike) must not turn a cutting strip's timing and
+    # count lines into hikes beside a "Cut 25" figure.
+    d = ((1 if desk["move"] == "hike" else -1)
+         if desk and desk.get("priced") and desk.get("move") in ("hike", "cut")
          else ms.lean(mx))
     short, long = mx.nodes[i], mx.nodes[j]
     rs, summary, react = [], None, None
