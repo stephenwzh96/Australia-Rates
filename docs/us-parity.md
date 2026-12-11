@@ -273,6 +273,9 @@ Australian instruments, and what the pass found in the Australian data.
 | Review-only stop | Same. The Monte Carlo and stop-cost split then score the target alone, with the stop at the market bound | Exact |
 | Scenario grid remembers its settings | On the IR (bank bill) grid: paths, size, direction, contracts and a typed BBSW − cash basis, in a local `meetings/.ui_prefs.json` | Exact |
 | Sidebar open on every load, row-built level panels, compact/outlined table cells, multi-colour legend glyphs | Same | Exact |
+| Trade recs v4–v6: parallel researchers, a paced strategist, scenarios and fair value, desk cards, PDF export | Same pipeline on the RBA desk, every amount in A$ (`bp_value_aud`), IB at A$24.66 and IR at its own DV01. A "Bills & basis" brief section (BBSW − OIS, IR calendar spreads) the US has no need of. ACGB YM/XM futures are context only: the app holds no price or DV01 for them. No Gmail reading or emailed brief | Close |
+| Flash cards on the verdict rail, Kelly over several outcomes | Same | Exact |
+| Labour nowcast for the provisional month | Same model, fitted on Australian rows. The gate is 50% of live rows, not 60%: the Labour Force is nine of ~20 rows and lands on one day. Vacancies, V/U and WPI are fitted survey to survey (a monthly fit on quarter-filled series would be two-thirds zero changes). Job switching is out: its source ended | Close |
 | Meeting spread matrix with a decision carry ladder (Curve tab) | One node per RBA meeting, from the IB strip, or per IB contract (each meeting weighted by the month's capture) or per IR contract (by its share of the bill's 90 days; the remainder is BBSW − OIS basis). Carry in bp or A$ a lot, each leg at its own DV01. History, z-scores and decision-day reactions wait for 10 kept ASX settlement days: ASX publishes no price history, so the app files each day it is opened | Close (history accrues) |
 
 ### Calculation fixes (each live on the strip as it stood)
@@ -292,6 +295,9 @@ Australian instruments, and what the pass found in the Australian data.
 - **Carry read on an unpriced trade.** The sidebar's unpriced default is a
   hike, so a strip pricing cuts read "one hike fewer" beside a "Cut 25"
   figure. The trade's move sets the read only once it is priced.
+- **Gross flows and duration print with the Labour Force** from April 2026
+  data (the app already read LMS1 and UDJ1 from that release), but the release
+  rule still dated them a week later, so a replay nowcast six printed rows.
 - **Research backups** named a stampless run with an unimported `clock`, so
   filing it raised. Found by ruff, now configured in `pyproject.toml` as in the
   FOMC app.
@@ -311,3 +317,19 @@ Australian instruments, and what the pass found in the Australian data.
 - **The Board page renamed its external seats** "External Member" (from
   "Non-executive Member"), and the roster parse read the nine-member Board as
   three. Both words are read.
+
+### Structure
+
+- `ui/charts.py` (4,600 lines) is a `ui/charts/` package, one module per tab,
+  as in the FOMC app; `charts.<name>` is unchanged.
+- `pyproject.toml` carries the FOMC app's pytest and ruff settings; the
+  whole tree passes `ruff check`.
+
+### Waiting on data, not code
+
+- Spread history, z-scores and decision-day reactions need ten kept ASX
+  settlement days; five are kept so far. ASX publishes no contract history.
+- Per-contract volatility in the recs brief uses a contract's own kept
+  settlements from ten on; until then the 3-month BBSW proxy, named as such.
+- "What to watch" rows carry no actuals: the Australian calendar events hold
+  none.

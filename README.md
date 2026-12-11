@@ -166,6 +166,12 @@ The trade itself works the same way too:
   publishes no contract price history, so the app files each day it is opened.
 - **the IR scenario grid remembers** its paths, size, contracts and typed
   BBSW − cash basis in `meetings/.ui_prefs.json` (local, untracked).
+- **Trade recs** runs four researchers in parallel, then a paced strategist
+  that reads every tab's numbers and returns desk cards with scenarios, fair
+  value and A$ sizing; a run exports to PDF offline. Flash cards on the
+  verdict rail size each card with the desk's Kelly.
+- **the Labour tab nowcasts the provisional month** once half its live rows
+  have printed, with a method card and a replayed backtest.
 
 ## The Labour tab
 
