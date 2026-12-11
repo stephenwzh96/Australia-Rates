@@ -18,7 +18,7 @@ from ui import charts
 from ui.theme import DARK
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CHART_FILES = [ROOT / "ui" / "charts.py", ROOT / "ui" / "contributions.py"]
+CHART_FILES = [*sorted((ROOT / "ui" / "charts").glob("*.py")), ROOT / "ui" / "contributions.py"]
 
 #: A title= that is really a legend line, not a chart title: the labour
 #: channel chart names its series in their colours where the title would sit.

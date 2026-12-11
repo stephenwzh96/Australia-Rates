@@ -371,7 +371,7 @@ data/rba.py           statistical tables, keyless CSV
 data/abs.py           ABS Labour Force and CPI Excel time series
 data/abs_sdmx.py      ABS SDMX data API: national accounts, prices, business
 state/store.py        per-meeting JSON, clone-forward
-ui/                   components, charts, theme, style
+ui/                   components, theme, style; charts/ one module per tab
 export/report.py      Markdown mirroring the sections
 meetings/             saved state, plus _roster.json, _calendar.json and
                       _cpi_classification.json
