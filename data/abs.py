@@ -73,11 +73,17 @@ HEADERS = {
 # here: unemployment, underemployment and youth unemployment rates all sit in
 # it, seasonally adjusted, monthly back to February 1978.
 #
-# 14a is the duration-of-job-search table, and the only route to a medium-term
+# 14a was the duration-of-job-search table, and the route to a medium-term
 # unemployment rate. Original terms only -- the ABS does not seasonally adjust
-# the fine duration buckets.
+# the fine duration buckets. Labour Force, Australia, Detailed CEASED with its
+# March 2026 release (the ABS folded it into the consolidated Labour Force from
+# April 2026 data) and 14a went with it; UDJ1, the old UM2 pivot now shipped in
+# the consolidated release, carries the same buckets by state, and summed over
+# the states continues 14a. `duration_counts` keeps 14a to its last month and
+# extends it with UDJ1 -- see there for why it is a splice.
 X29 = "62020X29.xlsx"          # Underutilised persons by Age and Sex
-DURATION = "6291014a.xlsx"     # Unemployed persons by duration of job search
+DURATION = "6291014a.xlsx"     # Unemployed persons by duration (ceased Mar 2026)
+DURATION_PIVOT = "UDJ1.xlsx"   # Unemployed by duration and state, consolidated LF
 
 _HEADER_ROWS = 10              # rows before the first dated observation
 
@@ -348,8 +354,15 @@ def labour_force_rates() -> Workbook:
     return workbook(X29)
 
 
+#: Table 17 went with Labour Force Detailed and has no spreadsheet successor
+#: (the ABS points to TableBuilder and its longitudinal products): the job-
+#: switching proxy ends with the February 2026 quarter.
+TENURE_LAST_QUARTER = date(2026, 2, 1)
+
+
 def job_tenure() -> Workbook:
-    """Table 17 -- employed persons by months with their current employer."""
+    """Table 17 -- employed persons by months with their current employer.
+    Discontinued: the last copy, ending `TENURE_LAST_QUARTER`."""
     return workbook(TENURE, detailed=True)
 
 
@@ -439,9 +452,96 @@ def gross_flows() -> dict[str, list[Observation]]:
     return parsed
 
 
+#: UDJ1's duration categories -> the 14a bucket headers the app keys on. The
+#: pivot splits the long-term unemployed in two; 14a's last bucket is both.
+#: The historical sheet (1991 to Jul 2016) words the same buckets 14a's way.
+_UDJ1_BUCKETS = {
+    "Less than 1 month": 0, "1-3 months": 1, "3-6 months": 2, "6-12 months": 3,
+    "1-2 years": 4, "More than 2 years": 4,
+    "Under 4 weeks (under 1 month)": 0, "4 weeks and under 13 weeks (1-3 months)": 1,
+    "13 weeks and under 26 weeks (3-6 months)": 2,
+    "26 weeks and under 52 weeks (6-12 months)": 3,
+    "52 weeks and under 104 weeks (1-2 years)": 4, "104 weeks and over (2 years and over)": 4,
+}
+
+
+def _parse_duration_pivot(blob: bytes, period: str) -> Workbook:
+    """UDJ1's `Data 1` (Aug 2016 on) and `Data 2` (1991 to Jul 2016) sheets,
+    summed over the states to national `Unemployed total` counts per 14a bucket,
+    in Original terms -- a Workbook `duration_counts` callers read unchanged."""
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+    except Exception:
+        return Workbook(period, {}, {})
+    acc: dict[tuple[int, date], float] = {}
+    for sheet in ("Data 1", "Data 2"):
+        if sheet not in wb.sheetnames:
+            continue
+        try:
+            for row in wb[sheet].iter_rows(min_row=5, values_only=True):
+                when, bucket = row[0], _UDJ1_BUCKETS.get(row[1])
+                if (not isinstance(when, _dt.datetime) or bucket is None
+                        or len(row) < 6 or not isinstance(row[5], (int, float))):
+                    continue
+                k = (bucket, when.date())
+                acc[k] = acc.get(k, 0.0) + float(row[5])
+        except Exception:
+            continue
+    cols: dict[tuple[str, str], list[Observation]] = {}
+    for (bucket, when), value in acc.items():
+        cols.setdefault((DURATION_BUCKETS[bucket], "Original"), []).append(
+            Observation(when, value))
+    for obs in cols.values():
+        obs.sort(key=lambda o: o.date)
+    return Workbook(period, cols, {})
+
+
 def duration_counts() -> Workbook:
-    """14a -- unemployed counts by duration of job search. Detailed release."""
-    return workbook(DURATION, detailed=True)
+    """Unemployed counts by duration of job search, the 14a buckets, monthly in
+    Original terms: the ceased 14a to its last month (March 2026), then UDJ1
+    from the consolidated Labour Force release.
+
+    A splice, and deliberately: UDJ1 summed over the states matches 14a to
+    within 1.1k a bucket everywhere EXCEPT Aug 2016 - Sep 2018, where it puts
+    the one-month boundary in months and 14a in weeks, moving 25-40k between
+    the first two buckets -- a bump the medium-term rate (1 month to 1 year)
+    would wear for two years. 14a no longer revises, so the seam is fixed at
+    Mar/Apr 2026, where the two vintages differ by that 1.1k at most."""
+    pivot = _duration_pivot()
+    hist = workbook(DURATION, detailed=True)
+    if not pivot.ok or not hist.ok:
+        return pivot if pivot.ok else hist
+    cols: dict[tuple[str, str], list[Observation]] = {}
+    for key in set(hist.columns) | set(pivot.columns):
+        old = hist.columns.get(key, [])
+        last = old[-1].date if old else date.min
+        cols[key] = old + [o for o in pivot.columns.get(key, []) if o.date > last]
+    return Workbook(pivot.period, cols, hist.series_ids)
+
+
+def _duration_pivot() -> Workbook:
+    """UDJ1, parsed, behind the release-keyed cache; the last cached copy when
+    the release cannot be read; an empty Workbook when there is neither."""
+    period = latest_release(LF_LANDING)
+    if period is not None:
+        key = _cache_key(DURATION_PIVOT, period)
+        cached = _from_cache(key, period)
+        if cached.ok:
+            return cached
+        blob = _fetch_workbook(LF_BASE.format(period=period, fname=DURATION_PIVOT))
+        parsed = _parse_duration_pivot(blob, period) if blob else Workbook(period, {}, {})
+        if parsed.ok:
+            _to_cache(key, parsed)
+            cache.write_json(f"abs-index-{DURATION_PIVOT}", [{"period": period}])
+            return parsed
+    for row in sorted(cache.read_json(f"abs-index-{DURATION_PIVOT}"), reverse=True,
+                      key=lambda r: r.get("period", "")):
+        cached = _from_cache(_cache_key(DURATION_PIVOT, row.get("period", "")),
+                             row.get("period", ""))
+        if cached.ok:
+            return cached
+    return Workbook(period or "", {}, {})
 
 
 # --------------------------------------------------------------------------

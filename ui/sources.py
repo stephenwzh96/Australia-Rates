@@ -221,7 +221,9 @@ def abs_series() -> dict[str, list]:
         "vacancies_to_unemployment": empmod.derive_ratio(
             h("GLFOSVT"), h("GLFSUPSA"), pair_latest=True),
         "_periods": [absmod.latest_release(absmod.LF_LANDING) or "",
-                     absmod.latest_release(absmod.LFD_LANDING) or ""],
+                     # Labour Force Detailed ceased in Mar 2026: the duration
+                     # buckets' own latest month stands in for its release.
+                     f"{dur.latest:%b-%Y}".lower() if dur.latest else ""],
     }
 
 
