@@ -9,3 +9,5 @@ pytest>=8.0
 python-dotenv>=1.0
 tzdata>=2024.1          # zoneinfo has no tz database on Windows
 claude-agent-sdk>=0.2.160   # research agent (see data/agent.cli_path)
+reportlab>=4.2          # Export PDF: trade recs (export/recs_pdf.py)
+pypdfium2>=4.30         # tests only: reads the exported PDFs back
