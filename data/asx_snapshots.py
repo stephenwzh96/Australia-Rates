@@ -73,3 +73,31 @@ def coverage(kind: str) -> tuple[date | None, int]:
     """(first settlement date kept, number of days kept)."""
     days = sorted(_read(kind))
     return (date.fromisoformat(days[0]) if days else None), len(days)
+
+
+def quotes_by_day(kind: str, until: date | None = None) -> dict[date, list]:
+    """Every kept day as the strip it was: one `data.asx.Quote` per contract
+    settled that day, under that day's date -- what `core.meeting_spreads`
+    re-solves a day of history from. Days after `until` are left out."""
+    from . import asx                       # asx files its fetches here
+    out: dict[date, list] = {}
+    for day, prices in _read(kind).items():
+        try:
+            when = date.fromisoformat(day)
+        except ValueError:
+            continue
+        if until is not None and when > until:
+            continue
+        quotes = []
+        for symbol, price in (prices or {}).items():
+            month = asx.month_from_symbol(symbol)
+            try:
+                value = float(price)
+            except (TypeError, ValueError):
+                continue
+            if month is not None:
+                quotes.append(asx.Quote(month=month, symbol=symbol, price=value, asof=when,
+                                        source="settlement", kind=kind))
+        if quotes:
+            out[when] = sorted(quotes, key=lambda q: q.month)
+    return out

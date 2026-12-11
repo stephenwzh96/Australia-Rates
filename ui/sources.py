@@ -1014,6 +1014,13 @@ def settlement_coverage(kind: str) -> tuple[date | None, int]:
     return asx_snapshots.coverage(kind)
 
 
+def settlement_quotes(kind: str, until: date | None = None) -> dict[date, list]:
+    """Every kept settlement day as that day's strip of quotes, for the
+    meeting-spread history (not cached, as `contract_settlements`)."""
+    from data import asx_snapshots
+    return asx_snapshots.quotes_by_day(kind, until)
+
+
 @st.cache_data(ttl=600, show_spinner="Reading the Labour Force and the surveys…")
 def fetch_nextprint_data() -> dict:
     """Everything the next-print model reads (`nextprint.fetch.load_all`),
