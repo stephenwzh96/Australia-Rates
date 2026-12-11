@@ -14,7 +14,6 @@ from ui import charts
 from ui import components as C
 from ui import inflation_panels as panels
 from ui import sources as src
-from core import publication as pub
 from ui.context import Ctx
 
 
@@ -37,18 +36,31 @@ def render(ctx: Ctx) -> None:
         st.warning("No CPI class data. The ABS workbooks did not download — the Data tab has "
                    "the detail and a refresh button.")
     else:
-        breadth_col, disp_col = st.columns(2, gap="large")
-        with breadth_col:
-            _breadth(ctx, cpi, start, vintage)
-        with disp_col:
-            panels.dispersion_panel(ctx)
+        _breadth_and_dispersion(ctx, cpi, start, vintage)
         panels.contributions(ctx, start)
         _basket(ctx, cpi, start, vintage)
     panels.drivers_panel(ctx)
 
 
-def _breadth(ctx: Ctx, cpi: dict, start, vintage) -> None:
-    P = ctx.P
+def _breadth_and_dispersion(ctx: Ctx, cpi: dict, start, vintage) -> None:
+    """The breadth and dispersion panels, built row by row so the two sit
+    level: headings, the threshold, charts, then the figures. Built panel by
+    panel, the threshold control under the breadth heading pushed its chart a
+    control's height below the scatter beside it."""
+    heads, controls, charts_row, stats = (st.columns(2, gap="large") for _ in range(4))
+    with heads[0]:
+        _breadth_heading()
+    with heads[1]:
+        panels.dispersion_heading()
+    with controls[0]:
+        threshold = float(C.choice("Threshold", (2.5, 3.0, 4.0), default=3.0,
+                                   format_func=lambda v: f"above {v:g}% annualised",
+                                   key="breadth_threshold", label_visibility="collapsed"))
+    _breadth(ctx, cpi, start, vintage, threshold, charts_row[0], stats[0])
+    panels.dispersion_body(ctx, charts_row[1], stats[1])
+
+
+def _breadth_heading() -> None:
     C.heading("Breadth of CPI inflation", "share of the basket rising faster than the threshold",
               help=("", "How much of the basket is moving, not how fast the headline moved: a "
                         "headline pulled up by a few classes reads very differently from one "
@@ -56,25 +68,30 @@ def _breadth(ctx: Ctx, cpi: dict, start, vintage) -> None:
                         "equally, over four quarters and over two quarters annualised — the US "
                         "chart's 12-month and 6-month windows at a quarterly cadence.", "",
                     "breadth"))
-    threshold = C.choice("Threshold", (2.5, 3.0, 4.0), default=3.0,
-                         format_func=lambda v: f"above {v:g}% annualised",
-                         key="breadth_threshold", label_visibility="collapsed")
+
+
+def _breadth(ctx: Ctx, cpi: dict, start, vintage, threshold: float, chart_col,
+             stat_col) -> None:
+    P = ctx.P
     min_live = int(0.8 * len(cpi["leaves"]))
     windows = {w: [(pt.when, pt.share_by_count)
                    for pt in infl.breadth(cpi["classes"], cpi["weights"], float(threshold), q,
                                           min_live) if pt.when <= ctx.as_of]
                for w, q in ((12, 4), (6, 2))}
     norm = infl.mean_over(windows[12], date(1993, 1, 1), date(2019, 12, 31))
-    st.plotly_chart(charts.cpi_breadth_windows(windows, P, norm=norm, window_start=start,
-                                               threshold=float(threshold), vintage=vintage),
-                    width="stretch")
+    with chart_col:
+        st.plotly_chart(charts.cpi_breadth_windows(windows, P, norm=norm, window_start=start,
+                                                   threshold=threshold, vintage=vintage),
+                        width="stretch")
     y, h = windows[12], windows[6]
     top = max(((d, v) for d, v in y if d >= date(2020, 1, 1)), key=lambda t: t[1], default=None)
     if y and h:
-        C.stat_row([("Year-ended", f"{y[-1][1]:.0f}%", None),
-                    ("2 quarters a.r.", f"{h[-1][1]:.0f}%", None),
-                    ("1993–2019 avg", f"{norm:.0f}%" if norm is not None else "—", None),
-                    ("Post-2020 peak", f"{top[1]:.0f}% ({top[0]:%b %Y})" if top else "—", None)])
+        with stat_col:
+                C.stat_row([("Year-ended", f"{y[-1][1]:.0f}%", None),
+                        ("2 quarters a.r.", f"{h[-1][1]:.0f}%", None),
+                        ("1993–2019 avg", f"{norm:.0f}%" if norm is not None else "—", None),
+                        ("Post-2020 peak", f"{top[1]:.0f}% ({top[0]:%b %Y})" if top else "—",
+                         None)])
 
 
 def _basket(ctx: Ctx, cpi: dict, start, vintage) -> None:

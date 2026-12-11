@@ -250,7 +250,7 @@ def render(m: Model) -> str:
             title += f", target at {st.target_level:g}bp ({st.target_mtm:+g}bp MTM)"
         L += [
             "", title, "",
-            f"| Path | Count | P&L each | Total |", "|---|---|---|---|",
+            "| Path | Count | P&L each | Total |", "|---|---|---|---|",
         ]
         for p_ in st.paths:
             L.append(f"| {p_.label} | {p_.count:g} | {p_.pnl_each:+g} | {p_.total:+g} |")
@@ -305,7 +305,7 @@ def render(m: Model) -> str:
     L += [
         "", "### Decomposition", "",
         "```",
-        f"q  =  P(bloc moves) x P(centre joins | bloc moves)",
+        "q  =  P(bloc moves) x P(centre joins | bloc moves)",
         f"   =  {_pct(d.p_bloc, 0)} x {_pct(d.p_centre, 0)}",
         f"   =  {_pct(d.q)}",
         *([f"P(hold)  =  1 - q  =  {_pct(1 - d.q)}"] if ev.is_hold else []),

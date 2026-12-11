@@ -48,6 +48,9 @@ ROLES = {
     "deputy chair": "Deputy Governor",
     "ex officio member": "Secretary to the Treasury",
     "non-executive member": "External member",
+    # The page's own word since late 2026: without it six of the nine members
+    # dropped off the roster and the Board read as three people.
+    "external member": "External member",
 }
 SEAT_ORDER = ("Governor, Chair", "Deputy Governor", "Secretary to the Treasury",
               "External member")

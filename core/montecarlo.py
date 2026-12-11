@@ -214,6 +214,20 @@ def _first_touch(path: np.ndarray, entry: float, level: float) -> np.ndarray:
     return np.where(reached, hit.argmax(axis=1), path.shape[1])
 
 
+def _target_barrier(points: float, target_level: float,
+                    partial_target: float | None) -> float:
+    """The level a target exit first fills at: the partial target when it sits
+    strictly between entry and the full target, else the full target. One rule
+    for the touch counts and the fan chart's sample paths alike."""
+    usable = (
+        partial_target is not None
+        and target_level != points
+        and ((target_level > points and points < partial_target < target_level)
+             or (target_level < points and target_level < partial_target < points))
+    )
+    return partial_target if usable else target_level
+
+
 def touch_shares(path: np.ndarray, points: float, target_level: float,
                  stop_level: float,
                  partial_target: float | None = None,
@@ -241,13 +255,8 @@ def touch_shares(path: np.ndarray, points: float, target_level: float,
     # A partial target only makes sense between entry and the full target on
     # the target side: back (target above entry) -> entry < partial < target;
     # fade (target below entry) -> target < partial < entry.
-    usable = (
-        partial_target is not None
-        and target_level != points
-        and ((target_level > points and points < partial_target < target_level)
-             or (target_level < points and target_level < partial_target < points))
-    )
-    barrier = partial_target if usable else target_level
+    barrier = _target_barrier(points, target_level, partial_target)
+    usable = barrier != target_level
     t_first = _first_touch(path, points, barrier)
     s_first = _first_touch(path, points, stop_level)
     tied = (t_first == s_first) & (t_first != sentinel)
@@ -368,15 +377,15 @@ def simulate_exit_paths(
     idx = rng.choice(mc_trials, size=n_sample, replace=False)
     terminal_moves = rng.random(n_sample) < q
 
-    t_first = _first_touch(path[idx], points,
-                           partial_target_level if partial_target_level is not None
-                           else target_level)
+    # Same rules as `touch_shares`: the target barrier moves in to the
+    # partial level only when it sits between entry and the target (a partial
+    # beyond the target used to pull the fan chart's exits to it while the
+    # counts ignored it), and a same-step double-crossing goes to the barrier
+    # closer to entry -- so the fan chart and the counts tell the same story.
+    barrier = _target_barrier(points, target_level, partial_target_level)
+    t_first = _first_touch(path[idx], points, barrier)
     s_first = _first_touch(path[idx], points, stop_level)
     sentinel = path.shape[1]
-    # Same rule as `touch_shares`: a same-step double-crossing goes to the
-    # barrier closer to entry, so the fan chart and the counts tell the same
-    # story. The target barrier moves in to the partial level when set.
-    barrier = partial_target_level if partial_target_level is not None else target_level
     target_wins_tie = abs(barrier - points) <= abs(stop_level - points)
 
     samples: list[SamplePath] = []

@@ -221,7 +221,9 @@ def abs_series() -> dict[str, list]:
         "vacancies_to_unemployment": empmod.derive_ratio(
             h("GLFOSVT"), h("GLFSUPSA"), pair_latest=True),
         "_periods": [absmod.latest_release(absmod.LF_LANDING) or "",
-                     absmod.latest_release(absmod.LFD_LANDING) or ""],
+                     # Labour Force Detailed ceased in Mar 2026: the duration
+                     # buckets' own latest month stands in for its release.
+                     f"{dur.latest:%b-%Y}".lower() if dur.latest else ""],
     }
 
 
@@ -1030,6 +1032,13 @@ def contract_settlements(kind: str, symbol: str) -> list[tuple[date, float]]:
 def settlement_coverage(kind: str) -> tuple[date | None, int]:
     from data import asx_snapshots
     return asx_snapshots.coverage(kind)
+
+
+def settlement_quotes(kind: str, until: date | None = None) -> dict[date, list]:
+    """Every kept settlement day as that day's strip of quotes, for the
+    meeting-spread history (not cached, as `contract_settlements`)."""
+    from data import asx_snapshots
+    return asx_snapshots.quotes_by_day(kind, until)
 
 
 @st.cache_data(ttl=600, show_spinner="Reading the Labour Force and the surveys…")

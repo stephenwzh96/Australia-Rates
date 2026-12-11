@@ -22,8 +22,12 @@ meetings/_manual_series*.json
 
 # Per-run backups of billed research (speech roundup, street calls, trade recs).
 meetings/.research_backups/
+# Remembered page picks (scenario grid, chart choices): this machine's view.
+meetings/.ui_prefs.json
 # Local tool notes and screenshots (trip setup 2026-10-28)
 .claude/launch.json
 # Logs
 *.log
 logs/
+# Agent worktrees: separate checkouts, never content of this one.
+.claude/worktrees/

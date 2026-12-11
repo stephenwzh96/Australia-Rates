@@ -433,6 +433,14 @@ hr, [data-testid="stDivider"] { margin: 0.6rem 0 !important; opacity: 0.5; }
    other columns give way, rather than every row doubling in height. */
 .fomc-table td:first-child { white-space: nowrap; }
 .fomc-table td:last-child { border-radius: 0 3px 3px 0; }
+/* A table in a narrow side column: smaller type, tighter cells. */
+.fomc-table.compact { font-size: 0.72rem; }
+.fomc-table.compact th, .fomc-table.compact td { white-space: nowrap; padding-right: 0.3rem; }
+.fomc-table.compact th { font-size: 0.62rem; letter-spacing: 0.04em; }
+.fomc-table.compact td.n, .fomc-table.compact th.n { padding-left: 0.35rem; padding-right: 0; }
+.fomc-table.compact td.n:has(+ td:not(.n)),
+.fomc-table.compact th.n:has(+ th:not(.n)) { padding-right: 0.35rem; }
+.fomc-table.compact td:first-child { padding-left: 0.2rem; }
 
 .fomc-scroll { overflow-x: auto; max-width: 100%; }
 .fomc-table.nowrap { width: auto; min-width: 100%; }
@@ -536,8 +544,14 @@ hr, [data-testid="stDivider"] { margin: 0.6rem 0 !important; opacity: 0.5; }
 .fomc-legend-dot { width: 0.5rem; height: 0.5rem; border-radius: 2px; display: inline-block; flex: none; }
 .fomc-legend-mark { font-size: 0.8rem; line-height: 1; font-weight: 700; flex: none; opacity: 1; }
 .fomc-legend-icon { width: 0.95rem; height: 0.95rem; flex: none; display: block; }
+.fomc-legend-marks { display: inline-flex; gap: 2px; }
 
 .fomc-note { font-size: 0.75rem; color: var(--fomc-muted, inherit); line-height: 1.45; }
+/* Scenario prices, vs market: what a positive or negative cell means, set
+   above the note in the page's ink so it reads first. */
+.scn-key { font-size: 0.78rem; line-height: 1.45; margin: 0.35rem 0 0.1rem;
+           padding-left: 0.55rem; border-left: 2px solid var(--fomc-select); }
+.scn-key b { font-family: var(--fomc-num); font-weight: 600; margin-right: 0.15rem; }
 /* `st.caption` in the main pane reads exactly as a `C.note`: one voice for
    every small line of explanation, whichever call drew it. */
 [data-testid="stMain"] [data-testid="stCaptionContainer"],
@@ -882,4 +896,148 @@ h3.rx-title { font-size: 1.02rem !important; line-height: 1.25; margin: 0.25rem 
 }
 @media (prefers-reduced-motion: no-preference) {
   .rx-ticket { animation: fomc-rise 300ms ease-out both; }
+}
+
+
+/* ------------------------------------------------ meeting-spread matrix */
+
+/* A tag beside a dropdown in a bottom-aligned row: one control tall, so its
+   middle is the box's, not the box and its label's. */
+.fomc-beside { display: flex; align-items: center; height: 30px; }
+
+/* A spread by meeting, beside the spread history: one row a meeting in date
+   order -- name, a bar on one shared zero, share, bp -- and the total on the
+   foot. The header is the window switch's height and the body the chart's,
+   so the first row starts level with the chart and the total sits on its foot. */
+.msc { --msc-cols: minmax(2.7rem, auto) minmax(1.5rem, 1fr) 2.5rem 2.8rem; }
+.msc-grid, .msc-row { display: grid; grid-template-columns: var(--msc-cols);
+                      column-gap: 0.45rem; align-items: center; }
+.msc-head { height: 30px; margin-bottom: 6px; border-bottom: 1px solid var(--fomc-hair-strong); }
+.msc-title, .msc-th { font-size: var(--fomc-fig-label); font-weight: 600; text-transform: uppercase;
+                      letter-spacing: 0.09em; color: var(--fomc-muted, inherit); white-space: nowrap; }
+.msc-title { grid-column: 1 / 3; cursor: help; text-decoration: underline dotted;
+             text-decoration-color: var(--fomc-hair-strong); text-underline-offset: 3px; }
+.msc-th { text-align: right; }
+.msc-body { height: var(--msc-body); display: flex; flex-direction: column; }
+.msc-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.msc-row { padding: 0.24rem 0; cursor: default; }
+.msc-row:hover { background: var(--fomc-hair); }
+.msc-row.pos { color: var(--fomc-pos); }
+.msc-row.neg { color: var(--fomc-neg); }
+.msc-row.res { color: var(--fomc-muted); border-top: 1px dashed var(--fomc-hair-strong); }
+.msc-name { font-size: 0.68rem; font-weight: 600; color: var(--fomc-ink2, inherit);
+            white-space: nowrap; line-height: 1.3; }
+.msc-pct, .msc-bp { font-family: var(--fomc-num); font-variant-numeric: tabular-nums;
+                    text-align: right; white-space: nowrap; line-height: 1.3; letter-spacing: -0.02em; }
+.msc-pct { font-size: 0.74rem; font-weight: 600; color: var(--fomc-ink, inherit); }
+.msc-bp { font-size: 0.66rem; color: var(--fomc-muted, inherit); }
+/* The track: zero where the largest rise and drop put it, drawn through the
+   rows' padding so it reads as one axis down the table. */
+.msc-track { position: relative; height: 0.6rem; }
+.msc-track::before { content: ""; position: absolute; left: var(--msc-zero); top: -0.3rem;
+                     bottom: -0.3rem; width: 1px; background: var(--fomc-hair-strong); }
+.msc-track i, .msc-track b { position: absolute; top: 0; bottom: 0; border-radius: 1px; }
+.msc-track i { background: currentColor; opacity: 0.85; }
+.msc-track b { box-shadow: inset 0 0 0 1px currentColor; opacity: 0.35; }
+.msc-row:hover .msc-track i { opacity: 1; }
+.msc-row.res .msc-track i { background: repeating-linear-gradient(135deg, currentColor 0 1px,
+                            transparent 1px 4px); box-shadow: inset 0 0 0 1px currentColor; opacity: 0.7; }
+.msc-foot { padding-top: 0.3rem; border-top: 1px solid var(--fomc-hair-strong); }
+.msc-foot .msc-name { color: var(--fomc-ink, inherit); }
+.msc-foot .msc-bp { color: var(--fomc-ink, inherit); font-weight: 600; }
+/* Narrow: the bp column goes (each row's hover still has it); the share stays. */
+.msc { container-type: inline-size; }
+@container (max-width: 200px) {
+  .msc-grid, .msc-row { grid-template-columns: minmax(2.5rem, auto) minmax(1rem, 1fr) 2.5rem;
+                        column-gap: 0.35rem; }
+  .msc-bp, .msc-th:last-child { display: none; }
+}
+
+/* Decision exposure, under the spread history and on its columns: the next
+   decision, the carry by meeting, the spread on past decision days. One 30px
+   head and one body height across the three, so heads and feet line up. The
+   next decision is the only amber on the band -- its head and its ladder row. */
+.dx { container-type: inline-size; }
+.dx-grid { display: grid; grid-template-columns: var(--dx-cols); column-gap: 0.45rem;
+           align-items: center; }
+.dx-carry { --dx-cols: 2.75rem minmax(1.5rem, 1fr) 2.35rem 2.65rem 3.35rem 2.6rem; }
+.dx-react { --dx-cols: 2.75rem 0.6rem minmax(1.5rem, 1fr) 2.4rem 2.4rem; }
+.dx-head { height: 30px; margin-bottom: 6px; border-bottom: 1px solid var(--fomc-hair-strong); }
+.dx-split { display: flex; align-items: center; justify-content: space-between; }
+.dx-title, .dx-th { font-size: var(--fomc-fig-label); font-weight: 600; text-transform: uppercase;
+                    letter-spacing: 0.09em; color: var(--fomc-muted, inherit); white-space: nowrap; }
+.dx-th { text-align: right; }
+/* A title spans its columns up to the first headed one: in the ladder the
+   carry figure sits under the title's end, as the bar's own number. */
+.dx-span, .dx-span3 { grid-column: 1 / 4; }
+.dx-when { font-family: var(--fomc-num); font-size: 0.8rem; font-weight: 600;
+           color: var(--fomc-select); letter-spacing: -0.02em; }
+.dx-body { height: var(--dx-body); display: flex; flex-direction: column; }
+.dx-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.dx-row { position: relative; padding: 0.22rem 0; cursor: default; }
+.dx-row:hover { background: var(--fomc-hair); }
+.dx-row.pos { color: var(--fomc-pos); }
+.dx-row.neg { color: var(--fomc-neg); }
+.dx-name { font-size: 0.68rem; font-weight: 600; color: var(--fomc-ink2, inherit);
+           white-space: nowrap; line-height: 1.3; }
+.dx-row.next .dx-name { color: var(--fomc-select); }
+/* A run of meetings the spread carries none of, folded to one muted line. */
+.dx-fold { font-size: 0.64rem; line-height: 1.3; color: var(--fomc-muted, inherit);
+           padding: 0.16rem 0; border-top: 1px dashed var(--fomc-hair-strong);
+           border-bottom: 1px dashed var(--fomc-hair-strong); white-space: nowrap;
+           overflow: hidden; text-overflow: ellipsis; }
+.dx-num { font-family: var(--fomc-num); font-variant-numeric: tabular-nums; text-align: right;
+          white-space: nowrap; line-height: 1.3; letter-spacing: -0.02em; font-size: 0.68rem;
+          color: var(--fomc-muted, inherit); }
+.dx-num.strong { font-size: 0.74rem; font-weight: 600; color: var(--fomc-ink, inherit); }
+.dx-num.pos { color: var(--fomc-pos); }
+.dx-num.neg { color: var(--fomc-neg); }
+.dx-row.zero .dx-num { color: var(--fomc-muted, inherit); }
+/* Tracks: the carry ladder's is a 0-100% rail, so a meeting the spread does
+   not carry reads as an empty slot; the decision days' share one zero with a
+   band one normal day wide behind the bars. */
+.dx-track { position: relative; height: 0.55rem; }
+.dx-rail { background: var(--fomc-hair); border-radius: 1px; }
+.dx-track i { position: absolute; top: 0; bottom: 0; border-radius: 1px;
+              background: currentColor; opacity: 0.85; }
+.dx-row:hover .dx-track i { opacity: 1; }
+.dx-react .dx-track::before { content: ""; position: absolute; left: var(--dx-zero);
+                              top: -0.3rem; bottom: -0.3rem; width: 1px;
+                              background: var(--fomc-hair-strong); }
+.dx-track u { position: absolute; top: -0.12rem; bottom: -0.12rem;
+              background: color-mix(in srgb, var(--fomc-muted) 16%, transparent); }
+.dx-glyph { font-size: 0.6rem; text-align: center; line-height: 1; color: var(--fomc-muted); }
+.dx-glyph.hike { color: var(--fomc-pos); }
+.dx-glyph.cut { color: var(--fomc-neg); }
+.dx-foot { padding-top: 0.3rem; border-top: 1px solid var(--fomc-hair-strong); }
+.dx-foot .dx-name { color: var(--fomc-ink, inherit); }
+.dx-foot em { font-style: normal; font-weight: 400; margin-left: 0.35rem;
+              font-family: var(--fomc-num); color: var(--fomc-muted, inherit); }
+.dx-empty { font-size: 0.72rem; line-height: 1.4; color: var(--fomc-muted, inherit); }
+/* The next decision: four figures two by two, then the read. */
+.dx-figs { display: grid; grid-template-columns: 1fr 1fr; column-gap: 0.9rem; }
+.dx-fig { display: flex; align-items: baseline; justify-content: space-between; gap: 0.4rem;
+          padding: 0.22rem 0; border-bottom: 1px solid var(--fomc-hair); cursor: default; }
+.dx-fig .l { font-size: var(--fomc-fig-label); font-weight: 600; text-transform: uppercase;
+             letter-spacing: 0.09em; color: var(--fomc-muted, inherit); white-space: nowrap; }
+.dx-fig .v { font-family: var(--fomc-num); font-variant-numeric: tabular-nums; font-size: 0.8rem;
+             font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
+.dx-fig .v.pos { color: var(--fomc-pos); }
+.dx-fig .v.neg { color: var(--fomc-neg); }
+/* Streamlit's markdown sizes list text itself: the container is named to win. */
+[data-testid="stMarkdownContainer"] .dx-read { list-style: none; margin: 0.5rem 0 0;
+  padding: 0; font-size: 0.72rem; line-height: 1.42; color: var(--fomc-ink2, inherit); }
+[data-testid="stMarkdownContainer"] .dx-read li { font-size: inherit; line-height: inherit;
+  margin: 0 0 0.28rem; padding: 0; }
+.dx-read b { font-family: var(--fomc-num); font-weight: 600; color: var(--fomc-ink, inherit);
+             letter-spacing: -0.02em; }
+/* Narrow: the ladder drops what is priced, the decision days the next day;
+   both stay on each row's hover. */
+@container (max-width: 270px) {
+  .dx-carry .dx-grid { grid-template-columns: 2.6rem minmax(1rem, 1fr) 2.35rem 3.35rem 2.6rem; }
+  .dx-carry .dx-opt { display: none; }
+}
+@container (max-width: 185px) {
+  .dx-react .dx-grid { grid-template-columns: 2.6rem 0.6rem minmax(1rem, 1fr) 2.4rem; }
+  .dx-react .dx-opt { display: none; }
 }

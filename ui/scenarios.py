@@ -10,6 +10,7 @@ import streamlit as st
 from core import bill_scenarios as sc
 from core.contracts import effective_date
 from ui import components as C
+from state import store
 from ui.context import Ctx
 from ui.theme import pnl_colour, tint
 
@@ -28,6 +29,33 @@ _SHOW_HELP = (
     "The BBSW − cash basis moves every row one for one: set it at 0 and the bill "
     "sits on the cash path, which makes the market look further from every path "
     "than it is.")
+
+
+#: Where the scenario grid's settings are remembered between sessions.
+_SCN_PREF = "curve.ir_scenarios"
+
+
+def _scenario_prefs() -> dict:
+    saved = store.ui_pref(_SCN_PREF, {})
+    return saved if isinstance(saved, dict) else {}
+
+
+def _seed(key: str, value) -> None:
+    """Open a widget on `value` without also passing it a default (Streamlit
+    warns on both); a value already in the session wins."""
+    if key not in st.session_state:
+        st.session_state[key] = float(value)
+
+
+def _saved_paths(saved: dict, names: dict, size: float, sign: int) -> list[dict] | None:
+    """The remembered paths as rows over today's meetings: only when they were
+    typed at this move size and direction; a meeting since decided drops out."""
+    p = saved.get("paths")
+    if not isinstance(p, dict) or p.get("size") != float(size) or p.get("sign") != sign:
+        return None
+    rows = [{k: float(r.get(k) or 0.0) for k in names}
+            for r in p.get("rows") or [] if isinstance(r, dict)]
+    return rows or None
 
 
 def _basis_default(cv, spot_basis_bp: float | None) -> tuple[float, str]:
@@ -73,33 +101,46 @@ def bill_grid(ctx: Ctx) -> None:
         return
 
     direction = ctx.M.move_direction          # a hold's grid is its move's
+    # Every setting here is remembered across sessions (state.store's UI
+    # prefs): the next visit opens on what was last typed, not the defaults.
+    saved = _scenario_prefs()
     basis_default, basis_why = _basis_default(cv, ctx.market.spot.get("spot_basis_bp"))
+    _seed("ir_scn_size", saved.get("size") or float(ctx.trade.get("size") or 25.0))
+    basis_key = f"ir_scn_basis_{basis_default:.1f}"
+    typed_basis = saved.get("basis")
+    _seed(basis_key, basis_default if typed_basis is None else typed_basis)
     with C.bar("ir_scenarios"):
         c1, c2, c3, c4, _ = st.columns([0.8, 0.85, 0.9, 1.15, 1.3], vertical_alignment="bottom")
     with c1:
         size = st.number_input("Move size (bp)", min_value=1.0, max_value=sc.MAX_MOVE_BP,
-                               value=float(ctx.trade.get("size") or 25.0), step=5.0,
-                               format="%.0f", key="ir_scn_size", width=100)
+                               step=5.0, format="%.0f", key="ir_scn_size", width=100)
     with c2:
         way = C.choice("Direction", ["Hike", "Cut"],
-                       default="Cut" if direction == "cut" else "Hike", key="ir_scn_way")
+                       default=saved.get("way") or ("Cut" if direction == "cut" else "Hike"),
+                       key="ir_scn_way")
     with c3:
-        # Keyed on the default, so a new strip re-seeds the box rather than
-        # holding a number typed against yesterday's market.
+        # Keyed on the market's default, so a new strip re-seeds the box; a
+        # basis you type is remembered and reopens until Reset.
         basis = st.number_input(
-            "BBSW − cash (bp)", value=basis_default, step=0.5, format="%.1f",
-            key=f"ir_scn_basis_{basis_default:.1f}", width=110,
-            help=basis_why + " Held constant to every fix; each scenario price moves 1bp lower "
-                             "for each 1bp more basis.")
+            "BBSW − cash (bp)", step=0.5, format="%.1f", key=basis_key, width=110,
+            help=basis_why + f" The market's own is {basis_default:+.1f}bp; a value you type "
+                             "is kept for next time until Reset. Held constant to every fix; "
+                             "each scenario price moves 1bp lower for each 1bp more basis.")
     with c4:
-        show = C.choice("Show", ["Price", "vs market (bp)"], default="Price",
-                        key="ir_scn_show", help=_SHOW_HELP)
+        show = C.choice("Show", ["Price", "vs market (bp)"],
+                        default=saved.get("show") or "vs market (bp)", key="ir_scn_show",
+                        help=_SHOW_HELP)
 
     codes = [c.code for c in contracts_all]
-    picked = st.multiselect("Contracts", codes, default=codes[:DEFAULT_CONTRACTS],
+    # The contracts last picked that still trade, else the next few still to
+    # fix; keyed on the strip itself, so when the front contract fixes the
+    # selection re-seeds instead of holding a code no longer offered.
+    kept = [c for c in saved.get("contracts") or [] if c in codes]
+    picked = st.multiselect("Contracts", codes, default=kept or codes[:DEFAULT_CONTRACTS],
                             key=f"ir_scn_contracts_{'-'.join(codes)}",
-                            help=f"Columns of the grid. Opens on the next {DEFAULT_CONTRACTS} "
-                                 "contracts still to fix; every live quarterly IR is offered.")
+                            help=f"Columns of the grid. Opens on the contracts you last picked, "
+                                 f"or the next {DEFAULT_CONTRACTS} still to fix; every live "
+                                 "quarterly IR is offered.")
     contracts = [c for c in contracts_all if c.code in picked]
     if not contracts:
         C.note("Pick at least one contract.")
@@ -115,7 +156,10 @@ def bill_grid(ctx: Ctx) -> None:
     sign = -1 if way == "Cut" else 1
     names = {m.key: m.end.strftime("%d %b %y") for m in future}
     seed_key = f"ir_scn_rows_{ctx.key}_{'-'.join(names)}_{size:g}_{sign}"
-    ladder = sc.default_paths(future, size, sign, LADDER_DEPTH)
+    # The paths last typed, for this move size and direction, on the meetings
+    # still ahead; a new size or direction starts from its ladder.
+    ladder = (_saved_paths(saved, names, size, sign)
+              or sc.default_paths(future, size, sign, LADDER_DEPTH))
     # Float columns with NaN for "no move", so a blank cell renders blank and
     # stays numeric to edit.
     seed = pd.DataFrame([{names[k]: (v or float("nan")) for k, v in row.items()}
@@ -124,11 +168,18 @@ def bill_grid(ctx: Ctx) -> None:
     with r1:
         C.note(f"Paths: the bp moved at each meeting, one path per row (an empty cell is no "
                f"move; type any size, either sign, to mix hikes and cuts). Rows can be added "
-               f"or deleted. Seeded with the {way.lower()} ladder over the next "
-               f"{min(LADDER_DEPTH, len(future))} meetings.")
+               f"or deleted. Saved as you type and reopened next time; Reset goes back to the "
+               f"{way.lower()} ladder over the next {min(LADDER_DEPTH, len(future))} meetings "
+               f"and the market's basis.")
     with r2:
-        if st.button("Reset", key="ir_scn_reset", help="Back to the default ladder."):
+        def reset() -> None:
+            # A callback: it runs before the widgets redraw, so it may set them.
             st.session_state.pop(seed_key, None)
+            st.session_state[basis_key] = basis_default
+            store.set_ui_pref(_SCN_PREF, {**_scenario_prefs(), "paths": None, "basis": None})
+
+        st.button("Reset", key="ir_scn_reset", on_click=reset,
+                  help="Back to the default ladder and the market's basis.")
     edited = st.data_editor(
         seed, key=seed_key, num_rows="dynamic", hide_index=True, width="stretch",
         column_config={n: st.column_config.NumberColumn(
@@ -142,6 +193,11 @@ def bill_grid(ctx: Ctx) -> None:
         moves = {by_name[col]: sc.clean_move(row.get(col)) for col in by_name}
         moves = {k: v for k, v in moves.items() if v}
         paths.append(sc.Path(moves, sc.path_label(moves, future, size)))
+    store.set_ui_pref(_SCN_PREF, {
+        "size": float(size), "way": way, "show": show, "contracts": list(picked),
+        "basis": None if abs(basis - basis_default) < 1e-9 else float(basis),
+        "paths": {"size": float(size), "sign": sign,
+                  "rows": [dict(p.moves) for p in paths]}})
     if not paths:
         C.note("Add a path to price.")
         return
@@ -193,10 +249,13 @@ def bill_grid(ctx: Ctx) -> None:
     C.table(head, rows, numeric=tuple(range(1, len(head))), colours=colours, mark_rows=marks,
             cell_bg=cell_bg, nowrap=True)
 
-    C.note(f"Base: spot cash {float(spot):.3f}% plus {basis:+.1f}bp BBSW − cash, held flat to "
-           "every fix. "
-           + ("vs market: positive = the contract rallies (receivers gain). " if show != "Price"
-              else "")
-           + "IB path = the interbank strip's path averaged over each bill's 90 days plus the "
-             "same basis. Shaded: the path nearest the market in each contract. Hover a "
-             "contract for its fix and span.")
+    if show != "Price":
+        # The sign is the one thing the grid cannot say for itself: lead with it.
+        st.markdown(
+            f'<div class="scn-key"><b style="color:{P.positive}">+bp</b> the market prices '
+            f'more tightening than the path: if it happens the contract rallies, longs '
+            f'(receivers) gain. <b style="color:{P.negative}">−bp</b> the market prices less: '
+            f'shorts (payers) gain.</div>', unsafe_allow_html=True)
+    C.note(f"Base {float(spot):.3f}% = spot cash {basis:+.1f}bp BBSW − cash, held flat to every "
+           "fix. IB row: the interbank strip's path over each bill's 90 days at the same basis. "
+           "Shaded: the path nearest the market. Hover a contract for its fix and span.")

@@ -76,3 +76,14 @@ def test_seat_board_keeps_a_score_typed_without_the_accent():
     assert out[0]["name"] == "Renée Fry-McKibbin" and out[0]["score2"] == 3.8
     assert joined == [] and left == []
 
+
+
+def test_board_page_reads_the_current_seat_words():
+    """rba.gov.au now heads the external seats "External Member" (it was
+    "Non-executive Member"): missing it read the nine-member Board as three."""
+    page = BOARD.replace("Non-executive Member", "External Member").replace(
+        "Chair: <a", "Deputy Chair: <a", 0)
+    ms = rba_board.parse(page)
+    assert [m.role for m in ms] == ["Governor, Chair", "Secretary to the Treasury",
+                                    "External member"]
+    assert ms[2].name == "Ann Bee"

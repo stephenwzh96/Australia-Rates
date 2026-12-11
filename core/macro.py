@@ -46,7 +46,7 @@ empty for a row we have chosen not to recompute.
 from __future__ import annotations
 
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 
 # The stated z-score base window, inclusive. Same window as `core.employment`.

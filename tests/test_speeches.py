@@ -467,6 +467,8 @@ def test_wb_agent_reports_progress_on_the_caller_thread(monkeypatch):
     from data import wb_agent
 
     monkeypatch.setattr(wb_agent, "_run", _fake_run())
+    # The progress loop is under test, not this machine's CodeBuddy install.
+    monkeypatch.setattr(wb_agent, "available", lambda: (True, ""))
     seen, caller = [], threading.get_ident()
     t0 = time.monotonic()
 
@@ -574,7 +576,6 @@ def test_needs_sign_in_ignores_failures_a_sign_in_would_not_fix():
 def test_an_auth_failure_reaches_the_caller_as_that_message(monkeypatch):
     """End to end through the adapter: the CLI's in-band code comes back as
     the sentence the UI matches on, not as the SDK's generic wrapper."""
-    import asyncio
     from data import agent
 
     async def boom(*_a, **_k):

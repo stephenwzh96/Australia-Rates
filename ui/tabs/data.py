@@ -17,6 +17,25 @@ def _status(ok: bool, P) -> str:
     return P.good if ok else P.critical
 
 
+def _span(series: dict, fmt: str = "%b %Y") -> str:
+    """"n series · to <latest>" for a panel of series, or "unavailable"."""
+    last = max((v[-1][0] for v in series.values() if v), default=None)
+    return f"{len(series)} series · latest {last:{fmt}}" if last else "unavailable"
+
+
+def _sdmx(name: str, fetch, P, fmt: str = "%b %Y") -> None:
+    """One ABS data API dataflow's health line. A fetch that raises reads as
+    down, not as a broken tab: the Data tab is where a failure is reported."""
+    try:
+        panel = fetch() or {}
+    except Exception as exc:                      # noqa: BLE001 -- shown, not swallowed
+        C.data_source_header(name, False, f"failed: {type(exc).__name__}", P)
+        return
+    rows = {k: [(o.date, o.value) if hasattr(o, "date") else o for o in v]
+            for k, v in panel.items() if v}
+    C.data_source_header(name, bool(rows), _span(rows, fmt), P)
+
+
 def render(ctx: Ctx) -> None:
     head, btn = st.columns([3, 1], vertical_alignment="bottom")
     with head:
@@ -107,6 +126,14 @@ def _rba(ctx: Ctx) -> None:
         last = max((s[-1][0] for s in t.values() if s), default=None)
         C.data_source_header(name, bool(t), f"{len(t)} series · latest {last:%b %Y}"
                              if last else "unavailable", P)
+    released = tuple(((m.end.year, m.end.month), m.end) for m in ctx.meetings if m.has_smp)
+    try:
+        rounds = src.fetch_smp_rounds(ctx.as_of, released)
+    except Exception:                             # noqa: BLE001 -- reported as down below
+        rounds = []
+    C.data_source_header("Statement on Monetary Policy forecasts", bool(rounds),
+                         f"latest round {rounds[0].label} · {len(rounds[0].rows)} rows"
+                         if rounds else "no round parsed before the as-of", P)
     with st.expander("Discontinued series"):
         C.table(["Series", "Label", "Last published"],
                 [[s.code, s.label, s.discontinued.isoformat()] for s in rba.CATALOGUE if not s.live])
@@ -191,13 +218,17 @@ def _labour(ctx: Ctx) -> None:
     lf, lfd = (lab.get("_periods") or ["", ""])[:2]
     ok = bool(lab.get("unemployment"))
     C.data_source_header("Labour Force (Excel time series)", ok,
-                         f"headline {lf or 'unknown'} · detailed {lfd or 'unknown'}"
+                         f"headline {lf or 'unknown'} · duration of job search to "
+                         f"{lfd or 'unknown'} (UDJ1; LF Detailed ceased Mar 2026)"
                          if ok else "unavailable", P)
     flows = src.flow_series()
     C.data_source_header("Gross flows (LMS1)", bool(flows.get("finding")),
                          f"release {flows.get('period') or 'unknown'} · job-finding rate over "
                          f"{len(flows.get('finding') or [])} quarters"
                          if flows.get("finding") else "unavailable", P)
+    _sdmx("Wage Price Index (ABS data API, WPI)", src.fetch_wpi_panel, P, "%b %Y quarter")
+    _sdmx("Labour Account filled jobs (LABOUR_ACCT_Q)", src.fetch_jobs_panel, P,
+          "%b %Y quarter")
     cap = src.manual_series(src.NAB_CAPACITY)
     C.data_source_header("NAB capacity utilisation (pasted)", bool(cap),
                          f"{len(cap)} months to {cap[-1][0]:%b %Y}" if cap else
@@ -206,8 +237,12 @@ def _labour(ctx: Ctx) -> None:
             [[empmod.BY_KEY[k].label, f"{len(v):,}", f"{v[0][0]:%b %Y}", f"{v[-1][0]:%b %Y}"]
              for k, v in lab.items() if not k.startswith("_") and v and k in empmod.BY_KEY],
             numeric=(1,), nowrap=True)
-    C.note("Labour Force and Labour Force Detailed are not on the same month: `data.abs` reads "
-           "both periods off the ABS landing pages, because a hardcoded path rots monthly.")
+    C.note("The ABS folded Labour Force, Australia, Detailed into the consolidated Labour Force "
+           "from April 2026 data. Duration of job search now comes from the UDJ1 pivot (summed "
+           "over the states, spliced onto the ceased Table 14a); job tenure (Table 17), the "
+           "job-switching proxy, has no successor and ends with the February 2026 quarter. "
+           "`data.abs` reads each period off the ABS landing page, because a hardcoded path "
+           "rots monthly.")
 
 
 def _cpi(ctx: Ctx) -> None:
@@ -223,6 +258,13 @@ def _cpi(ctx: Ctx) -> None:
         C.note(f"{len(cpi['order'])} workbook series resolve to {len(cpi['leaves'])} classes; leaf "
                f"contributions reconcile to the published All groups contribution of {root:.2f} "
                f"with a residual of {cpi['residual']:+.2f} index points (ABS rounding).")
+    try:
+        monthly = src.cpi_monthly_vintage()
+    except Exception:                             # noqa: BLE001 -- reported as down below
+        monthly = None
+    C.data_source_header("Monthly CPI (ABS data API, CPI 2.0.0)", monthly is not None,
+                         f"latest {monthly:%b %Y}"
+                         if monthly else "unavailable", P)
 
 
 def _macro(ctx: Ctx) -> None:
@@ -232,6 +274,7 @@ def _macro(ctx: Ctx) -> None:
     wired = abs_sdmx.wired_keys()
     C.data_source_header("ABS SDMX data API", any(k in mb for k in wired),
                          f"{sum(1 for k in wired if k in mb)} of {len(wired)} dataflows returned", P)
+    _sdmx("Household Spending Indicator (HSI_M)", src.fetch_hsi, P)
     reads = macro_mod.dashboard(mb)
     with st.expander(f"The {len(reads)} macro rows"):
         C.table(["Indicator", "Group", "Obs", "From", "To", "State"],

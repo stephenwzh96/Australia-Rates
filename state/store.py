@@ -16,6 +16,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from core import clock
 from core.pricing import Event
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,6 +113,39 @@ def _write(p: Path, data: dict[str, Any]) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+#: Picks the user makes on a page (the scenario grid's paths and basis, a
+#: chart's instrument) that should open the same way next time. Local to this
+#: machine, not tracked: a view preference, not part of any meeting's analysis.
+UI_PREFS_FILE = MEETINGS_DIR / ".ui_prefs.json"
+
+
+def ui_pref(name: str, default: Any = None) -> Any:
+    """A remembered page pick, or `default`. A missing or unreadable file is
+    just no preference yet."""
+    try:
+        return _read(UI_PREFS_FILE).get(name, default)
+    except (OSError, ValueError, AttributeError):
+        return default
+
+
+def set_ui_pref(name: str, value: Any) -> None:
+    """Remember a page pick. Never raises: losing a preference must not cost
+    the page its render."""
+    try:
+        try:
+            prefs = _read(UI_PREFS_FILE)
+            if not isinstance(prefs, dict):
+                prefs = {}
+        except (OSError, ValueError):
+            prefs = {}
+        if prefs.get(name) == value:
+            return
+        prefs[name] = value
+        _write(UI_PREFS_FILE, prefs)
+    except OSError:
+        pass
 
 
 def meeting_path(key: str) -> Path:

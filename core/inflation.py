@@ -48,7 +48,6 @@ dropped. A classification you cannot see is a classification you cannot check.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Iterable, Sequence
