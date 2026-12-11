@@ -10,7 +10,7 @@ rebuilt on the stocks) and `core.jobs_wages` (ABS Labour Account and WPI).
 from __future__ import annotations
 
 import textwrap
-from datetime import date
+from datetime import date, timedelta
 
 import streamlit as st
 
@@ -71,6 +71,7 @@ def slack_and_diffusion(ctx: Ctx):
     readings = labor.dashboard(full, change_months=window)
     summary = labor.summarise(readings)
     stalled = labor.stalled(live, window)
+    ended = labor.discontinued(live, window)
     C.board([
         C.Fig("Median percentile", f"{summary['median_pct']:.0f}%",
               help="Under 50 is more slack than its own history."),
@@ -92,8 +93,12 @@ def slack_and_diffusion(ctx: Ctx):
             f"{labor.FLAT_BAND_PCT:.0f} percentile points read as unchanged.")
     if stalled:
         note += (" Stalled — shown at their last print and kept out of the month gate: "
-                 + ", ".join(i.label for i in stalled)
-                 + " (Labour Force Detailed paused with the April 2026 survey changes).")
+                 + ", ".join(i.label for i in stalled) + ".")
+    if ended:
+        note += (" Discontinued — shown at their last reading and kept out of the month "
+                 "gate: " + ", ".join(f"{i.label} (last {i.ended:%b %Y})" for i in ended)
+                 + ". The ABS ceased Labour Force, Detailed after March 2026; its job-tenure "
+                   "table has no successor.")
     C.note(note)
 
     st.divider()
@@ -187,25 +192,34 @@ def slack_and_diffusion(ctx: Ctx):
     return start
 
 
+def _due(ind: labor.Indicator, month: date) -> date:
+    """Roughly when `ind` prints `month`: its release lag on from the month
+    -- from the survey month, for a quarterly survey's carried month."""
+    ref = labor.survey_month(month, ind.quarterly) if ind.quarterly else month
+    return ref + timedelta(days=ind.lag_days)
+
+
 def _waiting_on(live, month, window: int, as_of: date, P) -> list[tuple[str, str, str | None]]:
-    """The month in waiting, and each release it waits on, soonest first."""
+    """The month in waiting, and each release it waits on, soonest first.
+    Stalled and discontinued rows wait on nothing (`labor.gating_months`)."""
     if month is None:
         return []
     nxt = labor.month_after(month)
-    pending: dict[str, int] = {}
-    for ind in labor.INDICATORS:
-        have = labor.indicator_month(ind, live, window)
-        if have is not None and have < nxt and ind not in labor.stalled(live, window):
-            pending[ind.release] = pending.get(ind.release, 0) + 1
+    gating = labor.gating_months(live, window)
+    pending: dict[str, list[date]] = {}
+    for key, have in gating.items():
+        if have < nxt:
+            ind = labor.BY_KEY[key]
+            pending.setdefault(ind.release, []).append(_due(ind, nxt))
     if not pending:
         return [(f"{nxt:%b %Y}", "complete", P.good)]
-    items = [(f"{nxt:%b %Y} waits on", f"{sum(pending.values())} of {len(labor.INDICATORS)}",
+    items = [(f"{nxt:%b %Y} waits on", f"{sum(map(len, pending.values()))} of {len(gating)}",
               None)]
-    lag = {i.release: i.lag_days for i in labor.INDICATORS}
-    for release, n in sorted(pending.items(), key=lambda kv: lag[kv[0]]):
-        from datetime import timedelta
-        due = nxt + timedelta(days=lag[release])
-        items.append((f"{release} ×{n}", f"≈ {due:%a %d %b}", None))
+    ordered = sorted(pending.items(), key=lambda kv: max(kv[1]))
+    for i, (release, dues) in enumerate(ordered):
+        # The last release completes the month: that date is the one to watch.
+        items.append((f"{release} ×{len(dues)}", f"≈ {max(dues):%a %d %b}",
+                      P.select if i == len(ordered) - 1 else None))
     return items
 
 

@@ -69,10 +69,29 @@ class Indicator:
     note: str = ""
     lag_days: int = LAG_LABOUR_FORCE    # reference month -> print day
     source: str = "ABS Labour Force"
+    #: 0 for a monthly series. A quarterly one names the month of each calendar
+    #: quarter (1-3) its survey is dated on; `ui.sources` carries the reading
+    #: across the two months after it, so a monthly tally reads it as standing
+    #: for its quarter, and those carried months print with the survey.
+    quarterly: int = 0
+    #: The last reference month a discontinued series will ever have. Once that
+    #: has printed, the row shows at its last reading and leaves the month gate
+    #: and the nowcast: no month waits on, or estimates, a print that will not come.
+    ended: date | None = None
 
     @property
     def codes(self) -> tuple[str, ...]:
         return self.series + ((self.denominator,) if self.denominator else ())
+
+    @property
+    def step(self) -> int:
+        """Months between two of its own observations."""
+        return 3 if self.quarterly else 1
+
+    def is_survey_month(self, m: date) -> bool:
+        """Whether month `m` is one a quarterly survey is dated on (always
+        true of a monthly series)."""
+        return not self.quarterly or (m.month - 1) % 3 + 1 == self.quarterly
 
     @property
     def release(self) -> str:
@@ -124,10 +143,10 @@ INDICATORS: tuple[Indicator, ...] = (
               note="Full-time employment as a share of all employment: firms convert "
                    "part-time to full-time when they are short of labour."),
     Indicator("vac", "Vacancies, % of LF", ("VAC_LF",), +1, "level",
-              lag_days=LAG_VACANCIES, source="RBA H5 (ABS Job Vacancies)",
+              lag_days=LAG_VACANCIES, source="RBA H5 (ABS Job Vacancies)", quarterly=2,
               note="Quarterly survey; the 2008-09 suspension is a gap, not a zero."),
     Indicator("vu", "Vacancies per Unemployed", ("VAC",), +1, "share",
-              denominator="UNEMP", lag_days=LAG_VACANCIES,
+              denominator="UNEMP", lag_days=LAG_VACANCIES, quarterly=2,
               source="RBA H5 (ABS Job Vacancies)",
               note="The Beveridge-curve tightness ratio, in vacancies per 100 "
                    "unemployed."),
@@ -140,11 +159,15 @@ INDICATORS: tuple[Indicator, ...] = (
               note="Stands in for the regional Fed employment surveys, which have no "
                    "Australian equivalent on a free feed."),
     Indicator("switch", "Job-Switching Rate", ("SWITCH",), +1, "level", approximate=True,
-              lag_days=LAG_LF_DETAILED, source="ABS LF Detailed",
+              lag_days=LAG_LF_DETAILED, source="ABS LF Detailed", quarterly=2,
+              ended=date(2026, 2, 1),
               note="Employed under a year with their current employer -- the "
-                   "nearest Australian series to a quits rate. Quarterly."),
+                   "nearest Australian series to a quits rate. Quarterly, dated on "
+                   "its survey month. Discontinued: the ABS ceased Labour Force, "
+                   "Detailed after March 2026 and its job-tenure table (6291017) has "
+                   "no spreadsheet successor, so February 2026 is the last reading."),
     Indicator("wpi", "Wage Price Index, y/y", ("WPI",), +1, "level", lag_days=LAG_WPI,
-              source="RBA H4", approximate=True,
+              source="RBA H4", approximate=True, quarterly=3,
               note="Wages still moving is the bargaining-power read the US takes from "
                    "the zero-wage-growth share."),
     Indicator("sent", "Consumer Sentiment", ("SENT",), +1, "level", approximate=True,
@@ -294,6 +317,17 @@ LAG_FAMILY = {LAG_LABOUR_FORCE: pub.LABOUR_FORCE, LAG_LF_DETAILED: pub.LF_DETAIL
               LAG_SENTIMENT: pub.WESTPAC_MI, LAG_WPI: pub.WPI}
 CODE_FAMILY = {c: LAG_FAMILY[lag] for c, lag in CODE_LAG.items()}
 
+#: Each quarterly series' survey month in its quarter, by code (denominators
+#: are monthly and are not in it).
+CODE_QUARTER = {c: ind.quarterly for ind in INDICATORS if ind.quarterly for c in ind.series}
+
+
+def survey_month(d: date, quarterly: int) -> date:
+    """The survey month a quarterly reading dated in month `d` carries: `d`
+    itself on a survey month, else the one or two months before it."""
+    m = date(d.year, d.month, 1)
+    return _months_before(m, ((m.month - 1) % 3 + 1 - quarterly) % 3)
+
 
 def as_published(data: dict[str, list[tuple[date, float]]], as_of: date | None,
                  first_release: dict[str, dict[date, date]],
@@ -304,7 +338,10 @@ def as_published(data: dict[str, list[tuple[date, float]]], as_of: date | None,
     An observation counts from the day it was first published where that is
     known (`first_release`), else from its release family's rule in
     `core.publication` -- exact Labour Force days from `exact_lf`, a late rule
-    otherwise. The result is already cut: pass it on with `as_of=None`.
+    otherwise. A quarterly survey's carried months print with the survey: an
+    August vacancy reading carried into October was public when August's was,
+    not two months after October. The result is already cut: pass it on with
+    `as_of=None`.
     """
     if as_of is None:
         return data
@@ -312,11 +349,13 @@ def as_published(data: dict[str, list[tuple[date, float]]], as_of: date | None,
     for code, rows in data.items():
         fr = first_release.get(code) or {}
         family = CODE_FAMILY.get(code, pub.LABOUR_FORCE)
+        phase = CODE_QUARTER.get(code)
         kept = []
         for d, v in rows:
             rel = fr.get(d)
+            ref = survey_month(d, phase) if phase else d
             printed = (rel if rel is not None and rel - d <= MAX_RELEASE_LAG
-                       else pub.public_on(family, d, exact_lf))
+                       else pub.public_on(family, ref, exact_lf))
             if printed <= as_of:
                 kept.append((d, v))
         out[code] = kept
@@ -350,17 +389,28 @@ def complete_month(data: dict[str, list[tuple[date, float]]],
     with some indicators on it and others still a month behind. An indicator
     with no data at all is left out rather than blanking the rest.
     """
-    months = [m for m in (indicator_month(ind, data, change_months) for ind in INDICATORS)
-              if m is not None]
+    months = gating_months(data, change_months)
+    return min(months.values()) if months else None
+
+
+def gating_months(data: dict[str, list[tuple[date, float]]],
+                  change_months: int = CHANGE_MONTHS) -> dict[str, date]:
+    """The latest month of every indicator that holds a month back, by key.
+
+    Left out: a row with no data; a discontinued row that has printed its last
+    reading (job switching, whose ABS table ended with LF Detailed in March
+    2026); and a row whose source has stopped without notice, which would
+    otherwise hold every other row back to its last month -- more than
+    STALL_MONTHS behind the newest, it is shown with its last reading, flagged
+    as stalled. The nowcast estimates only rows in this set.
+    """
+    months = {ind.key: indicator_month(ind, data, change_months) for ind in INDICATORS}
+    months = {k: m for k, m in months.items()
+              if m is not None and not _has_ended(BY_KEY[k], m)}
     if not months:
-        return None
-    # A row whose source has stopped -- the Labour Force Detailed rows froze at
-    # the April 2026 survey changes -- would otherwise hold every other row back
-    # to its last month. More than STALL_MONTHS behind the newest, it is left out
-    # of the gate and shown with its last reading, flagged as stalled.
-    newest = max(months)
-    live = [m for m in months if _months_between(m, newest) <= STALL_MONTHS]
-    return min(live)
+        return {}
+    newest = max(months.values())
+    return {k: m for k, m in months.items() if _months_between(m, newest) <= STALL_MONTHS}
 
 
 #: How far a row may trail the newest month before it stops gating the rest.
@@ -371,16 +421,29 @@ def _months_between(a: date, b: date) -> int:
     return (b.year * 12 + b.month) - (a.year * 12 + a.month)
 
 
+def _has_ended(ind: Indicator, month: date | None) -> bool:
+    return ind.ended is not None and month is not None and month >= ind.ended
+
+
+def discontinued(data: dict[str, list[tuple[date, float]]],
+                 change_months: int = CHANGE_MONTHS) -> list[Indicator]:
+    """Discontinued indicators whose last reading has printed."""
+    return [ind for ind in INDICATORS
+            if _has_ended(ind, indicator_month(ind, data, change_months))]
+
+
 def stalled(data: dict[str, list[tuple[date, float]]],
             change_months: int = CHANGE_MONTHS) -> list[Indicator]:
-    """Indicators whose latest month trails the newest by more than STALL_MONTHS."""
+    """Indicators whose latest month trails the newest by more than STALL_MONTHS
+    (a discontinued one is listed by `discontinued` instead)."""
     months = {ind.key: indicator_month(ind, data, change_months) for ind in INDICATORS}
-    have = [m for m in months.values() if m is not None]
+    have = [m for k, m in months.items() if m is not None and not _has_ended(BY_KEY[k], m)]
     if not have:
         return []
     newest = max(have)
     return [BY_KEY[k] for k, m in months.items()
-            if m is not None and _months_between(m, newest) > STALL_MONTHS]
+            if m is not None and not _has_ended(BY_KEY[k], m)
+            and _months_between(m, newest) > STALL_MONTHS]
 
 
 def through_month(data: dict[str, list[tuple[date, float]]],
