@@ -2097,18 +2097,6 @@ def _driver_title(title: str, subtitle: str, p: Palette) -> dict:
                 subtitle=dict(text=subtitle, font=subtitle_font(p)))
 
 
-_HEAT_STOPS: tuple[tuple[float, tuple[int, int, int]], ...] = (
-    (0.00, (205, 82, 96)),
-    (0.25, (220, 145, 115)),
-    (0.50, (209, 195, 125)),
-    (0.75, (168, 186, 114)),
-    (0.90, (92, 142, 92)),
-    (1.00, (34, 62, 43)),
-)
-
-
-
-
 def _lerp_hex(a: str, b: str, t: float) -> str:
     ca, cb = _hex_rgb(a), _hex_rgb(b)
     t = min(1.0, max(0.0, t))
@@ -2138,11 +2126,6 @@ def _readable_ink(fill: str) -> str:
 # ---------------------------------------------------------------------------
 # Labour: slack dashboard, diffusion, flows, channels (ported from the US app)
 # ---------------------------------------------------------------------------
-
-
-
-
-
 
 
 #: The channel wash behind the overall indicator's rows. Faint on purpose: the
@@ -3093,7 +3076,6 @@ def wpi_heatmap_table(wpi: dict, shares: dict, p: Palette) -> str:
 # ---------------------------------------------------------------------------
 
 
-
 def inflation_trend(series_list, p: Palette, height: int = 420,
                     window_start: date | None = None,
                     vintages: "dict[str, Vintage] | None" = None) -> list[go.Figure]:
@@ -3410,14 +3392,6 @@ def cpi_dispersion(disp, p: Palette,
             color=p.positive).encode(x="share:Q", y="mom:Q", text="tag:N"))
 
     return _apply(alt.layer(*layers), p, height)
-
-
-_CPI_HOT = "#a32a25"      # saturated +, sampled from the source's energy block
-_CPI_COLD = "#4d86bf"     # saturated -, sampled from the source's motor-fuel dips
-
-_CPI_CAP = 3.0
-
-_CPI_GAMMA = 0.65
 
 
 def _cpi_heat(value: float, p: Palette) -> str:
