@@ -25,9 +25,13 @@ from __future__ import annotations
 import statistics
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from typing import TYPE_CHECKING
 
 from . import clock
 from . import publication as pub
+
+if TYPE_CHECKING:                       # labor_nowcast imports this module
+    from .labor_nowcast import Estimate, Nowcast
 
 #: The percentile pool. 2000 rather than the US 1995: the gross flows start in
 #: Sep 2007 and NAB capacity in 2000, so an earlier start would rank most rows
@@ -198,10 +202,16 @@ class Reading:
     current_value: float | None     # transformed units, for the tooltip
     as_of: date | None
     n_obs: int
+    estimate: "Estimate | None" = None      # set when the current value is a nowcast
+    pct_band: tuple[float, float] | None = None     # its likely range: the central 68%
 
     @property
     def ok(self) -> bool:
         return self.current_pct is not None
+
+    @property
+    def estimated(self) -> bool:
+        return self.estimate is not None
 
     @property
     def travel(self) -> str:
@@ -499,13 +509,27 @@ def transform(ind: Indicator, data: dict[str, list[tuple[date, float]]],
     return base
 
 
+def _with_estimates(ind: Indicator, rows: list[tuple[date, float]],
+                    nowcast: "Nowcast | None") -> list[tuple[date, float]]:
+    """`rows` with the nowcast's estimates appended past the last print, so an
+    estimate is ranked and compared exactly as its print will be."""
+    if nowcast is None or not rows:
+        return rows
+    last = rows[-1][0]
+    return rows + sorted((m, e.value) for m, e in nowcast.estimates.get(ind.key, {}).items()
+                         if m > last)
+
+
 def assess(ind: Indicator, data: dict[str, list[tuple[date, float]]],
            base_start: date = BASE_START,
            change_months: int = CHANGE_MONTHS,
-           as_of: date | None = None) -> Reading:
-    """One indicator's current and year-ago slack percentile."""
+           as_of: date | None = None,
+           nowcast: "Nowcast | None" = None) -> Reading:
+    """One indicator's current and year-ago slack percentile. With a nowcast,
+    an indicator the provisional month still waits on reads its estimate."""
     rows = [r for r in transform(ind, data, change_months, as_of)
             if r[0] >= base_start]
+    rows = _with_estimates(ind, rows, nowcast)
     if len(rows) < MIN_RANK_OBS:
         return Reading(ind, None, None, None, None, len(rows))
 
@@ -517,22 +541,27 @@ def assess(ind: Indicator, data: dict[str, list[tuple[date, float]]],
         pct = percentile_rank(pool, value)
         return pct if ind.direction > 0 else 100.0 - pct
 
+    est = nowcast.estimate(ind.key, latest_date) if nowcast else None
+    current = est.percentile(pool[:-1]) if est else oriented(latest_value)
     return Reading(
         indicator=ind,
-        current_pct=oriented(latest_value),
+        current_pct=current,
         year_ago_pct=oriented(prior[1]) if prior else None,
         current_value=latest_value,
         as_of=latest_date,
         n_obs=len(rows),
+        estimate=est,
+        pct_band=est.percentile_band(pool[:-1]) if est else None,
     )
 
 
 def dashboard(data: dict[str, list[tuple[date, float]]],
               base_start: date = BASE_START,
               change_months: int = CHANGE_MONTHS,
-              as_of: date | None = None) -> list[Reading]:
+              as_of: date | None = None,
+              nowcast: "Nowcast | None" = None) -> list[Reading]:
     """Every indicator, in the source chart's order."""
-    return [assess(ind, data, base_start, change_months, as_of)
+    return [assess(ind, data, base_start, change_months, as_of, nowcast)
             for ind in INDICATORS]
 
 
@@ -558,6 +587,12 @@ class HeatCell:
     month: date                 # reference month, keyed to the first
     pct: float | None           # slack-oriented percentile, None = nothing printed
     value: float | None         # transformed units, for the tooltip
+    estimate: "Estimate | None" = None      # set on a nowcast cell
+    band: tuple[float, float] | None = None # a nowcast's likely range: the central 68%
+
+    @property
+    def estimated(self) -> bool:
+        return self.estimate is not None
 
 
 @dataclass(frozen=True)
@@ -593,8 +628,12 @@ class Heatmap:
 
 
 def _heat_row(ind: Indicator, rows: list[tuple[date, float]],
-              months: tuple[date, ...]) -> HeatRow:
-    """One indicator's percentile for each month on the axis."""
+              months: tuple[date, ...],
+              estimates: "dict[date, Estimate] | None" = None) -> HeatRow:
+    """One indicator's percentile for each month on the axis. An estimate
+    fills only a cell nothing has printed in, and is ranked as its print would
+    be -- against the printed pool plus itself -- so the printed cells beside
+    it never move."""
     by_month = _monthly(rows)
     if len(by_month) < MIN_RANK_OBS:
         return HeatRow(ind, tuple(HeatCell(m, None, None) for m in months),
@@ -605,19 +644,25 @@ def _heat_row(ind: Indicator, rows: list[tuple[date, float]],
         pct = percentile_rank(pool, value)
         return pct if ind.direction > 0 else 100.0 - pct
 
-    cells = tuple(
-        HeatCell(m, oriented(by_month[m]) if m in by_month else None,
-                 by_month.get(m))
-        for m in months)
-    return HeatRow(ind, cells, len(by_month))
+    def cell(m: date) -> HeatCell:
+        if m in by_month:
+            return HeatCell(m, oriented(by_month[m]), by_month[m])
+        est = (estimates or {}).get(m)
+        if est is None:
+            return HeatCell(m, None, None)
+        return HeatCell(m, est.percentile(pool), est.value, est, est.percentile_band(pool))
+
+    return HeatRow(ind, tuple(cell(m) for m in months), len(by_month))
 
 
 def heatmap(data: dict[str, list[tuple[date, float]]],
             base_start: date = BASE_START,
             change_months: int = CHANGE_MONTHS,
             as_of: date | None = None,
-            months: int = HEATMAP_MONTHS) -> Heatmap:
-    """Every indicator's slack percentile across the last `months` months."""
+            months: int = HEATMAP_MONTHS,
+            nowcast: "Nowcast | None" = None) -> Heatmap:
+    """Every indicator's slack percentile across the last `months` months,
+    with the nowcast's estimates in the cells still waiting on a print."""
     prepared = [
         (ind, [r for r in transform(ind, data, change_months, as_of)
                if r[0] >= base_start])
@@ -630,7 +675,9 @@ def heatmap(data: dict[str, list[tuple[date, float]]],
         latest = date(anchor.year, anchor.month, 1)
     axis = tuple(_months_before(latest, months - 1 - k) for k in range(months))
     return Heatmap(months=axis,
-                   rows=tuple(_heat_row(ind, rows, axis) for ind, rows in prepared))
+                   rows=tuple(_heat_row(ind, rows, axis,
+                                        nowcast.estimates.get(ind.key) if nowcast else None)
+                              for ind, rows in prepared))
 
 
 DIFFUSION_SMOOTH = 3
@@ -644,6 +691,7 @@ class DiffusionPoint:
     mom: float | None       # share tightening vs last month, smoothed, 0-100
     yoy: float | None       # share tightening vs a year ago, smoothed, 0-100
     n: int                  # indicators reporting
+    provisional: bool = False   # the month counts nowcast votes
 
 
 def _monthly(rows: list[tuple[date, float]]) -> dict[date, float]:
@@ -655,14 +703,22 @@ def _monthly(rows: list[tuple[date, float]]) -> dict[date, float]:
 
 
 def _votes(series: dict[str, dict[date, float]],
-           when: date, months_back: int) -> dict[str, float]:
+           when: date, months_back: int,
+           nowcast: "Nowcast | None" = None) -> dict[str, float]:
     """Each reporting indicator's vote over `months_back`: 1 improved, a half
-    unchanged, 0 deteriorated -- "improved" in that series' own direction."""
+    unchanged, 0 deteriorated -- "improved" in that series' own direction.
+
+    A nowcast indicator votes its EXPECTATION, the probability it improved, so
+    a share of these votes is the share's own expected value."""
     prior_month = _months_before(when, months_back)
     out: dict[str, float] = {}
     for key, rows in series.items():
         now, prior = rows.get(when), rows.get(prior_month)
         if now is None or prior is None:
+            continue
+        est = nowcast.estimate(key, when) if nowcast else None
+        if est is not None:
+            out[key] = est.vote_change() if months_back == 1 else est.vote_against(prior)
             continue
         move = (now - prior) * BY_KEY[key].direction
         out[key] = 1.0 if move > 0 else 0.5 if move == 0 else 0.0
@@ -681,28 +737,37 @@ def _share_tightening(series: dict[str, dict[date, float]],
 
 
 def _indicator_series(data: dict[str, list[tuple[date, float]]], change_months: int,
-                      as_of: date | None) -> dict[str, dict[date, float]]:
-    """Every indicator that has data, transformed and one value per month."""
+                      as_of: date | None,
+                      nowcast: "Nowcast | None" = None) -> dict[str, dict[date, float]]:
+    """Every indicator that has data, transformed and one value per month,
+    with any nowcast estimates in the months nothing has printed."""
     series = {ind.key: _monthly(transform(ind, data, change_months, as_of))
               for ind in INDICATORS}
+    if nowcast is not None:
+        for key, by_month in nowcast.estimates.items():
+            if series.get(key):
+                for m, est in by_month.items():
+                    series[key].setdefault(m, est.value)
     return {k: v for k, v in series.items() if v}
 
 
 def _monthly_votes(data: dict[str, list[tuple[date, float]]], change_months: int,
-                   as_of: date | None) -> list[tuple[date, dict[str, float], dict[str, float]]]:
+                   as_of: date | None, nowcast: "Nowcast | None" = None
+                   ) -> list[tuple[date, dict[str, float], dict[str, float]]]:
     """(month, month-over-month votes, year-over-year votes) for every month
     enough indicators report. The headline and its channel decomposition both
     read this one tally, so the two cannot drift apart."""
-    return _tally(_indicator_series(data, change_months, as_of))
+    return _tally(_indicator_series(data, change_months, as_of, nowcast), nowcast)
 
 
-def _tally(series: dict[str, dict[date, float]]
+def _tally(series: dict[str, dict[date, float]], nowcast: "Nowcast | None" = None
            ) -> list[tuple[date, dict[str, float], dict[str, float]]]:
     if not series:
         return []
     out = []
     for m in sorted(set().union(*(set(v) for v in series.values()))):
-        mom, yoy = _votes(series, m, 1), _votes(series, m, YEAR_AGO_MONTHS)
+        mom = _votes(series, m, 1, nowcast)
+        yoy = _votes(series, m, YEAR_AGO_MONTHS, nowcast)
         if max(len(mom), len(yoy)) < MIN_DIFFUSION_N:
             continue
         out.append((m, mom, yoy))
@@ -712,10 +777,12 @@ def _tally(series: dict[str, dict[date, float]]
 def diffusion(data: dict[str, list[tuple[date, float]]],
               change_months: int = CHANGE_MONTHS,
               smooth: int = DIFFUSION_SMOOTH,
-              as_of: date | None = None) -> list[DiffusionPoint]:
-    """Share of indicators tightening, month-over-month and year-over-year."""
+              as_of: date | None = None,
+              nowcast: "Nowcast | None" = None) -> list[DiffusionPoint]:
+    """Share of indicators tightening, month-over-month and year-over-year.
+    With a nowcast, a provisional month counts each estimate's expected vote."""
     raw = [(m, _share(mom), _share(yoy), max(len(mom), len(yoy)))
-           for m, mom, yoy in _monthly_votes(data, change_months, as_of)]
+           for m, mom, yoy in _monthly_votes(data, change_months, as_of, nowcast)]
 
     out: list[DiffusionPoint] = []
     for i, (m, _, _, n) in enumerate(raw):
@@ -727,7 +794,8 @@ def diffusion(data: dict[str, list[tuple[date, float]]],
             vals = [w[idx] for w in window if w[idx] is not None]
             return statistics.fmean(vals) if len(vals) == smooth else None
 
-        out.append(DiffusionPoint(m, avg(1), avg(2), n))
+        out.append(DiffusionPoint(m, avg(1), avg(2), n,
+                                  provisional=bool(nowcast and nowcast.is_provisional(m))))
     return out
 
 
@@ -795,6 +863,7 @@ class Component:
     votes: tuple[float | None, ...]     # each month of the window, oldest first; None = not reporting
     now: float | None                   # the latest month's value, in the indicator's own units
     prior: float | None                 # what it is compared with: a month or a year earlier
+    estimated: tuple[bool, ...] = ()    # each month of the window: a nowcast's expected vote
 
 
 @dataclass(frozen=True)
@@ -807,13 +876,15 @@ class ChannelPoint:
     n: int                              # all indicators reporting, same month
     components: dict[str, Component] = field(default_factory=dict)   # by indicator key
     months: tuple[date, ...] = ()       # the months averaged, oldest first
+    provisional: bool = False           # the latest month counts nowcast votes
 
 
 def channel_contributions(data: dict[str, list[tuple[date, float]]],
                           basis: str = "yoy",
                           change_months: int = CHANGE_MONTHS,
                           smooth: int = DIFFUSION_SMOOTH,
-                          as_of: date | None = None) -> list[ChannelPoint]:
+                          as_of: date | None = None,
+                          nowcast: "Nowcast | None" = None) -> list[ChannelPoint]:
     """The headline diffusion index, split exactly into its channels.
 
     Each indicator's vote v is 1, a half or 0, so over the n that report
@@ -831,9 +902,9 @@ def channel_contributions(data: dict[str, list[tuple[date, float]]],
     """
     idx = {"mom": 1, "yoy": 2}[basis]
     back = {"mom": 1, "yoy": YEAR_AGO_MONTHS}[basis]
-    series = _indicator_series(data, change_months, as_of)
+    series = _indicator_series(data, change_months, as_of, nowcast)
     raw: list[tuple | None] = []
-    for row in _tally(series):
+    for row in _tally(series, nowcast):
         votes = row[idx]
         if not votes:
             raw.append(None)
@@ -864,7 +935,8 @@ def channel_contributions(data: dict[str, list[tuple[date, float]]],
             return Component(
                 contribution=statistics.fmean(w[6].get(key, (None, 0.0))[1] for w in window),
                 votes=tuple(w[6].get(key, (None, 0.0))[0] for w in window),
-                now=rows.get(when), prior=rows.get(_months_before(when, back)))
+                now=rows.get(when), prior=rows.get(_months_before(when, back)),
+                estimated=tuple(bool(nowcast and nowcast.estimate(key, w[0])) for w in window))
 
         out.append(ChannelPoint(
             when=when,
@@ -874,5 +946,6 @@ def channel_contributions(data: dict[str, list[tuple[date, float]]],
             breadth={c.key: breadth(c.key) for c in CHANNELS},
             reporting=reporting, n=n,
             components={i.key: component(i.key) for i in INDICATORS},
-            months=tuple(w[0] for w in window)))
+            months=tuple(w[0] for w in window),
+            provisional=bool(nowcast and nowcast.is_provisional(when))))
     return out

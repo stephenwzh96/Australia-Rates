@@ -421,6 +421,19 @@ def fetch_labor_series() -> dict[str, list[tuple[date, float]]]:
 
 
 @st.cache_data(ttl=DATA_TTL, show_spinner=False)
+def labour_nowcast_backtest(as_of: date | None, change_months: int,
+                            held_out: tuple[str, ...]):
+    """The provisional-month nowcast replayed over history, for the method
+    card: each month, `held_out` withheld and estimated from the months
+    before. Cut on the as-of like the tab (`cut_as_of`), so it never scores a
+    print the page could not yet see."""
+    from core import labor, labor_nowcast
+    live = labor.as_published(fetch_labor_series(), cut_as_of(as_of), {},
+                              fetch_lf_release_dates())
+    return labor_nowcast.backtest(live, held_out, change_months=change_months)
+
+
+@st.cache_data(ttl=DATA_TTL, show_spinner=False)
 def fetch_jobs_panel() -> dict[str, list[tuple[date, float]]]:
     """Filled jobs by ANZSIC division and in total, quarterly, seasonally
     adjusted (ABS Labour Account, item M12)."""
