@@ -458,6 +458,21 @@ def test_the_method_card_renders_a_carried_month(monkeypatch):
     assert tab._due(labor.BY_KEY["wpi"], OCT) == tab._due(labor.BY_KEY["wpi"], SEP)
 
 
+def test_a_carried_month_waits_on_the_labour_force_not_its_survey(data):
+    """November's WPI is September's survey carried, and the carry reaches
+    November when the Labour Force prints it: the board must not send the
+    reader to a WPI release that came out weeks ago."""
+    from ui import labour_panels as tab
+
+    cut = labor.through_month(data, OCT)
+    labels = [label for label, _, _ in tab._waiting_on(cut, OCT, 12, NOV, LIGHT)]
+    assert not any(label.startswith(labor.BY_KEY["wpi"].release) for label in labels)
+    lf = sum(labor.BY_KEY[k].lag_days == labor.LAG_LABOUR_FORCE for k in labor.gating_months(cut))
+    assert f"{labor.RELEASE_NAMES[labor.LAG_LABOUR_FORCE]} ×{lf + 1}" in labels
+    # November's vacancy survey is a survey month: it still waits on its own release.
+    assert any(label.startswith(labor.BY_KEY["vac"].release) for label in labels)
+
+
 def test_published_precision_sets_the_decimals():
     from ui import labour_panels as tab
     assert tab._decimals(0.1) == 1 and tab._decimals(0.01) == 2 and tab._decimals(0.0) == 2

@@ -259,7 +259,14 @@ def _waiting_on(live, month, window: int, as_of: date, P) -> list[tuple[str, str
     for key, have in gating.items():
         if have < nxt:
             ind = labor.BY_KEY[key]
-            pending.setdefault(ind.release, []).append(_due(ind, nxt))
+            if ind.quarterly and have >= labor.survey_month(nxt, ind.quarterly):
+                # The survey it carries is out: the carry reaches the month
+                # with the Labour Force's print of it, not with another survey.
+                release = labor.RELEASE_NAMES[labor.LAG_LABOUR_FORCE]
+                due = nxt + timedelta(days=labor.LAG_LABOUR_FORCE)
+            else:
+                release, due = ind.release, _due(ind, nxt)
+            pending.setdefault(release, []).append(due)
     if not pending:
         return [(f"{nxt:%b %Y}", "complete", P.good)]
     items = [(f"{nxt:%b %Y} waits on", f"{sum(map(len, pending.values()))} of {len(gating)}",
