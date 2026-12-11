@@ -162,8 +162,15 @@ def bill_grid(ctx: Ctx) -> None:
               or sc.default_paths(future, size, sign, LADDER_DEPTH))
     # Float columns with NaN for "no move", so a blank cell renders blank and
     # stays numeric to edit.
-    seed = pd.DataFrame([{names[k]: (v or float("nan")) for k, v in row.items()}
-                         for row in ladder], columns=list(names.values()), dtype=float)
+    # Built once per session and then held: the editor's identity includes its
+    # data, so re-seeding from the prefs each run (they change with every edit)
+    # would mount a new editor and drop the next edit sent against the old one.
+    frozen_key = f"{seed_key}__seed"
+    if frozen_key not in st.session_state:
+        st.session_state[frozen_key] = pd.DataFrame(
+            [{names[k]: (v or float("nan")) for k, v in row.items()} for row in ladder],
+            columns=list(names.values()), dtype=float)
+    seed = st.session_state[frozen_key]
     r1, r2 = st.columns([1, 0.16], vertical_alignment="bottom")
     with r1:
         C.note(f"Paths: the bp moved at each meeting, one path per row (an empty cell is no "
@@ -175,6 +182,7 @@ def bill_grid(ctx: Ctx) -> None:
         def reset() -> None:
             # A callback: it runs before the widgets redraw, so it may set them.
             st.session_state.pop(seed_key, None)
+            st.session_state.pop(frozen_key, None)
             st.session_state[basis_key] = basis_default
             store.set_ui_pref(_SCN_PREF, {**_scenario_prefs(), "paths": None, "basis": None})
 

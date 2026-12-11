@@ -235,8 +235,9 @@ def card_view(card: dict, as_of: date, daily_limit: float | None, P,
             row("Margin of safety", NONE),
             row("Expected value", f"{ev:+.2f}bp" if ev is not None else NONE,
                 pnl_colour(ev or 0, P), emph=True),
-            row("Max gain / max loss", f"{best:+g} / {-worst:+g}  (1 : {worst / best:.1f})"
-                if best and worst is not None else NONE),
+            row("Max gain / max loss", f"{best:+g} / {-worst:+g}"
+                + (f"  (1 : {worst / best:.1f})" if best > 0 and worst > 0 else "")
+                if best is not None and worst is not None else NONE),
             row("EV if the bloc votes yes", NONE)]
 
     # ---- The size: the desk's Kelly rung on the rec's own outcomes, against
@@ -244,8 +245,13 @@ def card_view(card: dict, as_of: date, daily_limit: float | None, P,
     # arithmetic over several outcomes; with two it is the desk's exactly).
     bpv = rec.bp_value_aud
     cap = daily_limit if daily_limit is not None else (card.get("daily_limit") or 0)
-    sized = (sizing.size_outcomes([(s.prob / rec.prob_total, s.pnl_bp) for s in rec.scenarios],
-                                  ev or 0.0, bpv or 0.0, bank.max_drawdown, cap or 0.0,
+    # Carry is earned in every outcome, so it is sized as well as counted in
+    # the EV; no cap on the card is no limit, not a limit of zero.
+    carry = rec.carry_bp or 0.0
+    sized = (sizing.size_outcomes([(s.prob / rec.prob_total, s.pnl_bp + carry)
+                                   for s in rec.scenarios],
+                                  ev or 0.0, bpv or 0.0, bank.max_drawdown,
+                                  cap if (cap or 0) > 0 else float("inf"),
                                   bank.bets_per_year, bank.kelly_fraction)
              if rec.scenarios_coherent and ev is not None else
              sizing.OutcomeSize(sizing.fraction_label(bank.kelly_fraction),

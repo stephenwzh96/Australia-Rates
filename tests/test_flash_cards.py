@@ -255,3 +255,37 @@ def test_max_gain_and_loss_are_the_outcomes_held_to_exit_as_on_the_desk_card():
     assert any(f"Max gain / max loss (A$) +{want.max_gain:,.0f} / -{want.max_loss:,.0f}" in r
                for r in rows)
     assert any(f"Daily limit pass · {want.max_loss / 50000:.0%} of A$50,000" in r for r in rows)
+
+
+def test_a_card_without_a_daily_cap_is_not_a_breach_and_all_losses_print_no_ratio():
+    """No cap on the card or the rail is no limit, not a limit of zero; and a
+    set of outcomes that all lose has no gain to put a ratio on."""
+    import re
+
+    from ui import flash_cards as fc
+
+    scen = [{"outcome": "Cut tail", "prob": 0.5, "pnl_bp": 20.0},
+            {"outcome": "Grind", "prob": 0.5, "pnl_bp": -10.0}]
+    rec = tr.parse(_answer(_rec(
+        "medium", direction="flattener", expression="Sell 40 lots of IRZ6/IRH7",
+        instrument="IRZ6/IRH7", entry_bp=26.5, target_bp=18.0, stop_bp=38.5,
+        scenarios=scen, lots=40, bp_value_aud=24.12)), AS_OF).recs[0]
+    card = {"id": "x", "rec": tr.rec_to_dict(rec), "run_stamp": "2026-10-20T20:47:13",
+            "span": {"ends": "2027-01-15", "anchor": ""}}
+    view = fc.card_view(card, date(2026, 10, 20), None, LIGHT,
+                        bank=fc.Bankroll(250000.0, 1 / 3, 8))
+    rows = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r)) for _, rr in view.sections for r in rr]
+    assert any("Daily limit pass · no cap" in r for r in rows)
+
+    losing = [{"outcome": "A", "prob": 0.5, "pnl_bp": -2.0},
+              {"outcome": "B", "prob": 0.5, "pnl_bp": -5.0}]
+    rec = tr.parse(_answer(_rec(
+        "medium", direction="flattener", expression="Sell 40 lots of IRZ6/IRH7",
+        instrument="IRZ6/IRH7", entry_bp=26.5, target_bp=18.0, stop_bp=38.5,
+        scenarios=losing, lots=40, bp_value_aud=24.12)), AS_OF).recs[0]
+    card["rec"] = tr.rec_to_dict(rec)
+    view = fc.card_view(card, date(2026, 10, 20), None, LIGHT,
+                        bank=fc.Bankroll(250000.0, 1 / 3, 8))
+    rows = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r)) for _, rr in view.sections for r in rr]
+    gl = next(r for r in rows if "Max gain / max loss" in r and "A$" not in r)
+    assert "1 :" not in gl

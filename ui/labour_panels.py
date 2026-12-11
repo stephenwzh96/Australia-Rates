@@ -82,7 +82,7 @@ def slack_and_diffusion(ctx: Ctx):
     summary = labor.summarise(readings)
     stalled = labor.stalled(live, window)
     ended = labor.discontinued(live, window)
-    awaiting = _awaiting(nowcast)
+    awaiting = _awaiting(nowcast, ctx.as_of)
 
     def pencilled(travel: str) -> str:
         n = sum(1 for r in readings if r.ok and r.estimated and r.travel == travel)
@@ -221,7 +221,8 @@ def slack_and_diffusion(ctx: Ctx):
                          "pct3": f"{window}m change (%)",
                          "share": f"% of {ind.denominator}"}[ind.transform]
             rows.append([ind.label, ch.label, f"{r.current_pct:.0f}%" if r.ok else "—",
-                         f"{r.as_of:%b %Y}" if r.as_of else "—", ind.release,
+                         f"{r.as_of:%b %Y}" if r.as_of else "—",
+                         ind.release_for(r.as_of) if r.as_of else ind.release,
                          "high = tighter" if ind.direction > 0 else "high = more slack",
                          transform, "approximated" if ind.approximate else "exact", ind.source])
             colours[(i, 1)] = channel_ink[ch.key]
@@ -315,7 +316,8 @@ def _waiting_on(live, month, window: int, as_of: date, P,
     return items
 
 
-def _awaiting(nowcast: labor_nowcast.Nowcast | None) -> dict[str, str]:
+def _awaiting(nowcast: labor_nowcast.Nowcast | None,
+              as_of: date | None = None) -> dict[str, str]:
     """Each nowcast indicator's release and roughly when it prints the month
     it is estimated in, for hovers."""
     if nowcast is None:
@@ -324,7 +326,7 @@ def _awaiting(nowcast: labor_nowcast.Nowcast | None) -> dict[str, str]:
     for key in nowcast.keys():
         ind = labor.BY_KEY[key]
         first = min(nowcast.estimates[key])
-        out[key] = f"{ind.release_for(first)}, ≈ {_due(ind, first):%a %d %b}"
+        out[key] = f"{ind.release_for(first)}, ≈ {_due(ind, first, as_of):%a %d %b}"
     return out
 
 
@@ -346,7 +348,8 @@ def _nowcast_card(ctx: Ctx, nowcast: labor_nowcast.Nowcast, readings, full, wind
     scores = {s.key: s for s in record.scores} if record else {}
     releases: dict[str, int] = {}
     for k in keys:
-        releases[labor.BY_KEY[k].release] = releases.get(labor.BY_KEY[k].release, 0) + 1
+        name = labor.BY_KEY[k].release_for(min(nowcast.estimates[k]))
+        releases[name] = releases.get(name, 0) + 1
     quarterly = [k for k in keys if labor.BY_KEY[k].quarterly]
 
     with st.expander(f"{when:%B %Y} nowcast — {len(keys)} estimates, the model and its record"):
