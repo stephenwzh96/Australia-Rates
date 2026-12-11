@@ -9,12 +9,13 @@ rebuilt on the stocks) and `core.jobs_wages` (ABS Labour Account and WPI).
 
 from __future__ import annotations
 
+import math
 import textwrap
 from datetime import date, timedelta
 
 import streamlit as st
 
-from core import econ_calendar, jobs_wages, labor, labor_flows
+from core import econ_calendar, jobs_wages, labor, labor_flows, labor_nowcast
 from core import publication as pub
 from ui import charts
 from ui import components as C
@@ -66,40 +67,76 @@ def slack_and_diffusion(ctx: Ctx):
         st.warning("No labour series could be loaded — check the network; the Data tab has "
                    "each source's status.")
         return None
+    # Two cuts of the same data. `live` is every series to its latest print,
+    # for the heatmap. `full` stops at the month the views that read the
+    # indicators together show: the last month every live indicator has
+    # printed, unless the next one is past the nowcast gate -- then that
+    # month, with each indicator it still waits on estimated and drawn dotted.
+    # A month never mixes fresh and stale rows; it may mix fresh and pencilled
+    # ones, marked as such.
     month = labor.complete_month(live, window)
-    full = labor.through_month(live, month)
-    readings = labor.dashboard(full, change_months=window)
+    nowcast = labor_nowcast.nowcast(live, window)
+    shown = nowcast.month if nowcast else month
+    full = labor.through_month(live, shown)
+    readings = labor.dashboard(full, change_months=window, nowcast=nowcast)
     summary = labor.summarise(readings)
     stalled = labor.stalled(live, window)
     ended = labor.discontinued(live, window)
+    awaiting = _awaiting(nowcast)
+
+    def pencilled(travel: str) -> str:
+        n = sum(1 for r in readings if r.ok and r.estimated and r.travel == travel)
+        return f"incl. {n} nowcast" if n else ""
+
     C.board([
         C.Fig("Median percentile", f"{summary['median_pct']:.0f}%",
               help="Under 50 is more slack than its own history."),
-        C.Fig("Tightening", f"{summary['tightening']} of {summary['n']}", colour=P.positive),
-        C.Fig("Cooling", f"{summary['cooling']} of {summary['n']}", colour=P.negative),
-        C.Fig("Little changed", f"{summary['flat']} of {summary['n']}"),
-        C.Fig("Data through", f"{month:%b %Y}" if month else "—",
-              help="The latest month every live indicator has printed. The dots, the counts "
-                   "and the diffusion charts stop here, so a month never mixes fresh and "
-                   "stale rows; the heatmap runs each series to its latest print."),
+        C.Fig("Tightening", f"{summary['tightening']} of {summary['n']}",
+              sub=pencilled("tightening"), colour=P.positive),
+        C.Fig("Cooling", f"{summary['cooling']} of {summary['n']}",
+              sub=pencilled("cooling"), colour=P.negative),
+        C.Fig("Little changed", f"{summary['flat']} of {summary['n']}", sub=pencilled("flat")),
+        C.Fig("Data through", f"{shown:%b %Y}" if shown else "—",
+              sub=(f"provisional · {len(nowcast.keys())} of {nowcast.total} nowcast"
+                   if nowcast else ""),
+              colour=P.select if nowcast else None,
+              help=(f"The latest month every live indicator has printed is {month:%b %Y}. "
+                    f"{shown:%B} is shown provisionally: {nowcast.printed} of "
+                    f"{nowcast.total} live indicators have printed it, past the "
+                    f"{labor_nowcast.GATE:.0%} gate, and the {len(nowcast.keys())} still "
+                    "to print are nowcast — dotted, here and below — until they do. "
+                    "The heatmap runs each series to its latest print."
+                    if nowcast else
+                    "The latest month every live indicator has printed. The dots, the counts "
+                    "and the diffusion charts stop here, so a month never mixes fresh and "
+                    "stale rows; the heatmap runs each series to its latest print.")),
     ])
-    C.legend([("Cooling — toward more slack", P.negative),
-              ("Tightening — toward less slack", P.positive), ("Little changed", P.muted)])
-    st.altair_chart(charts.labor_slack(readings, P, height=26 * len(readings) + 60),
+    legend = [("Cooling — toward more slack", P.negative),
+              ("Tightening — toward less slack", P.positive), ("Little changed", P.muted)]
+    if nowcast:
+        legend.append(("Nowcast — dotted ring, likely range shaded", P.muted, "◌"))
+    C.legend(legend)
+    st.altair_chart(charts.labor_slack(readings, P, height=26 * len(readings) + 60,
+                                       awaiting=awaiting),
                     width="stretch", theme=None)
     C.stat_row(_waiting_on(live, month, window, as_of, P))
-    filled = f"{month:%B %Y}" if month else "the latest print"
-    note = (f"Hollow dot a year ago, filled dot {filled}. Moves under "
-            f"{labor.FLAT_BAND_PCT:.0f} percentile points read as unchanged.")
+    filled = f"{shown:%B %Y}" if shown else "the latest print"
+    note = (f"Hollow dot a year ago, filled dot {filled}"
+            + (". A dotted ring is a nowcast, the shaded capsule the central two-thirds of "
+               "where its print may land" if nowcast else "")
+            + f". Moves under {labor.FLAT_BAND_PCT:.0f} percentile points read as unchanged.")
     if stalled:
-        note += (" Stalled — shown at their last print and kept out of the month gate: "
-                 + ", ".join(i.label for i in stalled) + ".")
+        note += (" Stalled — shown at their last print, kept out of the month gate and "
+                 "not nowcast: " + ", ".join(i.label for i in stalled) + ".")
     if ended:
-        note += (" Discontinued — shown at their last reading and kept out of the month "
-                 "gate: " + ", ".join(f"{i.label} (last {i.ended:%b %Y})" for i in ended)
+        note += (" Discontinued — shown at their last reading, kept out of the month gate "
+                 "and not nowcast: " + ", ".join(
+                     f"{i.label} (last {i.ended:%b %Y})" for i in ended)
                  + ". The ABS ceased Labour Force, Detailed after March 2026; its job-tenure "
                    "table has no successor.")
     C.note(note)
+    if nowcast:
+        _nowcast_card(ctx, nowcast, readings, full, window, awaiting)
 
     st.divider()
     head, ctl = st.columns([3, 1], vertical_alignment="bottom")
@@ -109,16 +146,18 @@ def slack_and_diffusion(ctx: Ctx):
             r"\text{cell}_{i,m} = P_i(x_m)\ \text{(flipped where high = more slack)}",
             "The dashboard above, month by month, ranked against the same 2000-present pool. "
             "A blank cell is a month not yet printed — never a carry-forward, except that a "
-            "quarterly survey stands for the months of its quarter.",
+            "quarterly survey stands for the months of its quarter. In a provisional month "
+            "a dashed cell is a nowcast, ranked as its print would be, until the print "
+            "replaces it.",
             f"pool = {labor.BASE_START:%Y}-present · change rows use the {window}-month window",
             "slackheat"))
     with ctl:
         months = st.selectbox("Months", labor.HEATMAP_WINDOWS,
                               index=labor.HEATMAP_WINDOWS.index(labor.HEATMAP_MONTHS),
                               format_func=lambda m: f"{m} months", key="labour_heat_months")
-    heat = labor.heatmap(live, change_months=window, months=months)
+    heat = labor.heatmap(live, change_months=window, months=months, nowcast=nowcast)
     if heat.ok:
-        st.markdown(charts.labor_slack_heatmap(heat, P), unsafe_allow_html=True)
+        st.markdown(charts.labor_slack_heatmap(heat, P, awaiting), unsafe_allow_html=True)
         C.note("Sources: ABS, RBA, NAB, Westpac-Melbourne Institute. Rows marked ~ are "
                "approximations of the US row they stand in for — see “Series, direction and "
                "definitions” below.")
@@ -137,7 +176,7 @@ def slack_and_diffusion(ctx: Ctx):
     start = C.window_start(hist, as_of)
     recessions = src.au_recessions()
 
-    points = labor.diffusion(full, change_months=window)
+    points = labor.diffusion(full, change_months=window, nowcast=nowcast)
     if points:
         C.heading("Share of indicators tightening", composite.line, level="sub", help=(
             r"\text{share}_t = 100 \cdot \frac{n_{\text{improved}} + \tfrac12 n_{\text{unchanged}}}"
@@ -148,18 +187,28 @@ def slack_and_diffusion(ctx: Ctx):
             "measures how BROAD a move is, not how big.",
             "see core.labor.diffusion", "diffusion"))
         latest = points[-1]
+        est = "≈" if latest.provisional else ""
         C.board([
-            C.Fig("Month-over-month", f"{latest.mom:.0f}%" if latest.mom is not None else "—"),
-            C.Fig("Year-over-year", f"{latest.yoy:.0f}%" if latest.yoy is not None else "—",
+            C.Fig("Month-over-month",
+                  f"{est}{latest.mom:.0f}%" if latest.mom is not None else "—"),
+            C.Fig("Year-over-year",
+                  f"{est}{latest.yoy:.0f}%" if latest.yoy is not None else "—",
                   help="The smoother read, and the one to trust at a turn."),
             C.Fig("Latest month", latest.when.strftime("%b %Y"),
-                  help="A month shows only once every live indicator has printed it, so the "
-                       "slowest release — the gross flows or the NAB survey — sets the pace."),
+                  sub="provisional · counts nowcast votes" if latest.provisional else "",
+                  colour=P.select if latest.provisional else None,
+                  help=("A month shows once every live indicator has printed it — or, past "
+                        "the nowcast gate, provisionally, with each indicator still to print "
+                        "voting its odds of having tightened. The line runs dotted into it."
+                        if latest.provisional else
+                        "A month shows only once every live indicator has printed it, so the "
+                        "slowest release — a quarterly survey (vacancies, the WPI) or the "
+                        "gross flows — sets the pace.")),
         ])
         st.altair_chart(charts.labor_diffusion(points, P, window_start=start,
                                                recessions=recessions),
                         width="stretch", theme=None)
-        _channels(ctx, full, window, start, recessions, composite)
+        _channels(ctx, full, window, start, recessions, composite, nowcast)
 
     with st.expander("Series, direction and definitions"):
         rows, colours = [], {}
@@ -223,6 +272,145 @@ def _waiting_on(live, month, window: int, as_of: date, P) -> list[tuple[str, str
     return items
 
 
+def _awaiting(nowcast: labor_nowcast.Nowcast | None) -> dict[str, str]:
+    """Each nowcast indicator's release and roughly when it prints the month
+    it is estimated in, for hovers."""
+    if nowcast is None:
+        return {}
+    out = {}
+    for key in nowcast.keys():
+        ind = labor.BY_KEY[key]
+        first = min(nowcast.estimates[key])
+        out[key] = f"{ind.release}, ≈ {_due(ind, first):%a %d %b}"
+    return out
+
+
+def _decimals(quantum: float) -> int:
+    return max(1, round(-math.log10(quantum))) if quantum > 0 else 2
+
+
+def _nowcast_card(ctx: Ctx, nowcast: labor_nowcast.Nowcast, readings, full, window: int,
+                  awaiting: dict[str, str]) -> None:
+    """The provisional month's method card: what each estimate is, the model
+    behind it, and how that model has done replayed over history."""
+    P = ctx.P
+    keys = nowcast.keys()
+    when = nowcast.month
+    by_key = {r.indicator.key: r for r in readings}
+    breadth = nowcast.breadth[when]
+    modelled = tuple(k for k in keys if k in nowcast.fits)
+    record = src.labour_nowcast_backtest(ctx.as_of, window, modelled) if modelled else None
+    scores = {s.key: s for s in record.scores} if record else {}
+    releases: dict[str, int] = {}
+    for k in keys:
+        releases[labor.BY_KEY[k].release] = releases.get(labor.BY_KEY[k].release, 0) + 1
+    quarterly = [k for k in keys if labor.BY_KEY[k].quarterly]
+
+    with st.expander(f"{when:%B %Y} nowcast — {len(keys)} estimates, the model and its record"):
+        C.board([
+            C.Fig("Breadth this month", f"{breadth:+.2f} sd" if math.isfinite(breadth) else "—",
+                  sub=f"{nowcast.printed} printed, up = tighter",
+                  colour=(P.positive if breadth > 0 else P.negative)
+                  if math.isfinite(breadth) else None,
+                  help="The mean move of the indicators that have printed this month, each "
+                       "in its own standard units and signed so up is tighter. The one "
+                       "cross-section input every estimate shares."),
+            C.Fig("Estimated", f"{len(keys)} of {nowcast.total}",
+                  sub=" · ".join(f"{r} ×{n}" for r, n in releases.items())),
+            C.Fig("Track record", f"{record.months} months" if record else "—",
+                  sub=(f"{record.start:%b %Y} – {record.end:%b %Y}, refit monthly"
+                       if record else ""),
+                  help="Each month replayed with these indicators held back and estimated "
+                       "from the months before it only — a quarterly survey in its survey "
+                       "months, the only ones it is ever estimated in. On today's vintage, "
+                       "so revisions since first print are in both sides: pseudo-real-time."),
+        ])
+        st.latex(r"\Delta x_{i,T} = a_i + b_i\,\Delta x_{i,T-1} + c_i\,\bar B_{i,T}"
+                 r" + \varepsilon_{i,T},\qquad B_t = \frac{1}{|P_t|}\sum_{j \in P_t} s_j\,"
+                 r"\frac{\text{news}_{j,t}}{\sigma_j}")
+        C.reads([
+            ("Its own last change",
+             "T is the indicator's own clock: a month for a monthly series, a survey for a "
+             "quarterly one. b, in the table, is how much of its last change carries into "
+             "the next — negative where sampling noise reverses, positive for a smooth "
+             "series like wage growth."),
+            ("Breadth since its last reading",
+             f"B is the mean move of the {nowcast.printed} indicators that have printed, each "
+             "in standard units, signed so up is tighter. B̄ averages it over the months "
+             "since the indicator's last reading: one month, or a quarterly survey's three. "
+             "One number with nothing to weight."),
+            ("Quarterly surveys on their own clock",
+             "The job vacancy survey (Feb, May, Aug, Nov) and the Wage Price Index (quarter "
+             "ends) print once a quarter, and the dashboard carries each reading across the "
+             "two months after it. A month-by-month fit would be a fit on that carry — two "
+             "zero changes in every three — so the FOMC app's monthly model is not valid "
+             "for them: each is fit survey to survey. A carried month still waiting is not "
+             "estimated at all: it is the survey before it, exactly as it will be carried."
+             + (f" This month: {', '.join(labor.BY_KEY[k].label for k in quarterly)}."
+                if quarterly else "")),
+            ("Votes, not points",
+             "The estimate's error spread (residual RMS, last five years) turns into the "
+             "chance it tightened; that chance is its diffusion vote, a tie inside the "
+             "published precision counting half. The index is linear in votes, so this "
+             "keeps it unbiased. The dot is the expected percentile over the prints it may "
+             "land on."),
+            ("When a month is shown",
+             f"Once more than {labor_nowcast.GATE:.0%} of the live indicators have printed "
+             "it — not the US app's 60%: the Labour Force is nine of the live rows and the "
+             "month's other early prints at most five, so half splits before and after the "
+             "Labour Force whichever rows are live. Stalled and discontinued rows (job "
+             "switching ended with LF Detailed in March 2026) are neither waited on nor "
+             "estimated."),
+        ])
+        rows, colours = [], {}
+        for i, key in enumerate(keys):
+            ind, est = labor.BY_KEY[key], nowcast.estimate(key, when)
+            fit, r, score = nowcast.fits.get(key), by_key.get(key), scores.get(key)
+            printed = labor.transform(ind, full, window)
+            dp = _decimals(est.quantum)
+            lo, hi = est.value_band()
+            band = r.pct_band if r and r.pct_band else ((r.current_pct, r.current_pct)
+                                                        if r and r.ok else (0.0, 0.0))
+            vote = est.vote_change()
+            source = min(nowcast.estimates[key])
+            waits = awaiting.get(key, ind.release)
+            rows.append([
+                ind.label + (" (q)" if ind.quarterly else ""),
+                waits.split(", ", 1)[-1],
+                ((f"carried from {source:%b} est. {est.value:.{dp + 1}f}" if source < when
+                  else f"carried {est.value:.{dp}f}") if est.carried else
+                 f"{printed[-1][1]:.{dp}f} → {est.value:.{dp + 1}f}" if printed
+                 else f"{est.value:.{dp + 1}f}"),
+                f"{lo:.{dp}f}–{hi:.{dp}f}" if hi > lo else f"{lo:.{dp}f}",
+                f"≈{r.current_pct:.0f} ({band[0]:.0f}–{band[1]:.0f})" if r and r.ok else "—",
+                f"{vote:.0%}",
+                f"{fit.own:+.2f} · {fit.breadth:+.3f}" if fit else "—",
+                f"{-score.gain:+.0%}" if score else "—"])
+            colours[(i, 1)] = P.muted
+            colours[(i, 5)] = P.positive if vote > 0.55 else P.negative if vote < 0.45 else P.muted
+            colours[(i, 6)] = P.ink_secondary
+            if score:
+                colours[(i, 7)] = P.good if score.gain > 0.02 else P.muted
+        C.table(["Indicator", "Prints", "Last → est.", "Likely print",
+                 "Percentile", "m/m vote", "Fit b · c", "Backtest"],
+                rows, numeric=(2, 3, 4, 5, 6, 7), colours=colours, nowrap=True)
+        C.note("(q) is a quarterly survey, fit survey to survey. Likely print and the "
+               "percentile's range are the central two-thirds of where the print may land. "
+               "The m/m vote is the expected one: the chance the indicator moved toward less "
+               "slack, a tie counting half — a carried month is a tie by construction. Fit b "
+               "is on its own last change, c on the breadth. Prints is roughly when the "
+               "print replaces the estimate (its release lag; ≈).")
+        head = record.headline if record else {}
+        if "yoy" in head and "mom" in head:
+            C.note(f"Backtest is the estimate's error against carrying the last reading "
+                   f"forward, replayed {record.start:%b %Y} – {record.end:%b %Y} with 2020 left "
+                   f"out. In that replay the provisional month's diffusion share missed by "
+                   f"{head['yoy'][0]:.1f}pp RMS year-over-year, against {head['yoy'][1]:.1f}pp "
+                   f"counting only the printed indicators and {head['yoy'][2]:.1f}pp carrying "
+                   f"the last readings forward; month-over-month {head['mom'][0]:.1f}pp, against "
+                   f"{head['mom'][1]:.1f} and {head['mom'][2]:.1f}.")
+
+
 _BASIS_LABELS = {"yoy": "Year-over-year", "mom": "Month-over-month"}
 
 
@@ -244,7 +432,8 @@ def _channel_sizes() -> str:
                      f"weight {len(c.members) / n:4.0%}" for c in labor.CHANNELS)
 
 
-def _channels(ctx: Ctx, data, window: int, start, recessions, vintage) -> None:
+def _channels(ctx: Ctx, data, window: int, start, recessions, vintage,
+              nowcast: labor_nowcast.Nowcast | None = None) -> None:
     P = ctx.P
     head, ctl = st.columns([2, 1.2], vertical_alignment="bottom")
     with head:
@@ -263,7 +452,8 @@ def _channels(ctx: Ctx, data, window: int, start, recessions, vintage) -> None:
                          label_visibility="collapsed",
                          help="Year-over-year is the smoother read; month-over-month turns "
                               "first but is mostly noise.")
-    points = labor.channel_contributions(data, basis=basis, change_months=window)
+    points = labor.channel_contributions(data, basis=basis, change_months=window,
+                                         nowcast=nowcast)
     if not points:
         st.info("Not enough indicators report to split the diffusion index.")
         return

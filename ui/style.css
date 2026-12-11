@@ -677,6 +677,23 @@ hr, [data-testid="stDivider"] { margin: 0.6rem 0 !important; opacity: 0.5; }
   font-family: var(--fomc-num); font-size: 0.68rem; letter-spacing: -0.03em;
 }
 .fomc-slackmap td.c.na { background: color-mix(in srgb, currentColor 4%, transparent); }
+/* A nowcast cell: the print it stands in for, in pencil -- washed fill, a
+   dashed rule just inside the edge, italic figure. Its column head is
+   underlined dashed in the selection amber. */
+.fomc-slackmap td.c.est {
+  font-style: italic; cursor: help;
+  outline: 1px dashed color-mix(in srgb, var(--fomc-ink) 55%, transparent);
+  outline-offset: -3px;
+}
+.fomc-slackmap th.h.est {
+  color: var(--fomc-select, inherit); cursor: help;
+  border-bottom: 1px dashed var(--fomc-select, currentColor);
+}
+.fomc-heatmap-legend .gx { margin-left: 0.6rem; display: inline-flex; align-items: center; gap: 0.3rem; }
+.fomc-heatmap-legend .gx .sw {
+  width: 16px; height: 8px; display: inline-block; border-radius: 1px;
+  outline: 1px dashed color-mix(in srgb, var(--fomc-ink) 55%, transparent); outline-offset: -1px;
+}
 .fomc-slackmap .approx {
   opacity: 0.45; font-size: 0.62rem; vertical-align: super;
   padding-left: 0.12rem; cursor: help;

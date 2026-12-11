@@ -16,6 +16,7 @@ CVD band requires.
 from __future__ import annotations
 
 import html
+import json
 import math
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -2153,33 +2154,57 @@ _SLACK_WASH = {"light": 0.07, "dark": 0.13}
 _SLACK_STRIP_PX = 4
 _SLACK_LABEL_PX = 150       # right margin for the channel names and tallies
 
+#: A nowcast is drawn as the dot it will become, in pencil: a dotted ring in
+#: the same travel colour with a pin-point centre, over a soft capsule that
+#: spans its likely percentiles. Printed dots stay solid and the loudest marks.
+NOWCAST_DASH = [2.2, 1.8]
+_NOWCAST_RING_PX = 116
+_NOWCAST_PIN_PX = 14
+_NOWCAST_RANGE_PX = 9
+_NOWCAST_RANGE_OPACITY = {"light": 0.16, "dark": 0.24}
 
-def labor_slack(readings, p: Palette, height: int = 640) -> alt.LayerChart:
+
+def labor_slack(readings, p: Palette, height: int = 640,
+                awaiting: dict[str, str] | None = None) -> alt.LayerChart:
     """The labour-market slack dashboard: every indicator as a percentile of
     its own 2000-present distribution, on one More Slack -> Less Slack axis.
 
     Rows are grouped by channel, most important first (labor.CHANNELS order),
     each group washed in its channel colour and tallied in the right margin,
-    so which way each channel is travelling reads at a glance."""
+    so which way each channel is travelling reads at a glance.
+
+    A reading that is a nowcast (`Reading.estimate`) is drawn in pencil -- a
+    dotted ring, a dotted trail from a year ago, its likely range shaded, its
+    row name in italics -- and `awaiting` names the release each one waits on."""
     by_key = {r.indicator.key: r for r in readings if r.ok}
     colours, ink = channel_colours(p), channel_ink(p)
-    rows, seg, bands, tallies = [], [], [], []
+    rows, seg, bands, tallies, spans = [], [], [], [], []
     for ch in labor.CHANNELS:
         members = [by_key[k] for k in ch.members if k in by_key]
         if not members:
             continue
         for r in members:
+            est = r.estimate
             rows.append({
                 "label": r.indicator.label, "pct": r.current_pct,
                 "travel": r.travel, "value": r.current_value,
                 "as_of": r.as_of.isoformat() if r.as_of else "",
                 "approx": "yes" if r.indicator.approximate else "no",
                 "n": r.n_obs, "channel": ch.label,
+                "est": "yes" if est else "no",
+                "range": (f"{r.pct_band[0]:.0f}–{r.pct_band[1]:.0f}" if r.pct_band else ""),
+                "chance": (("carried from the survey before" if est.carried else
+                            f"{est.vote_change():.0%} odds it tightened") if est else ""),
+                "waits": (awaiting or {}).get(r.indicator.key, ""),
             })
             bands.append({"label": r.indicator.label, "channel": ch.key})
+            if r.pct_band:
+                spans.append({"label": r.indicator.label, "lo": r.pct_band[0],
+                              "hi": r.pct_band[1]})
             if r.year_ago_pct is not None:
                 seg.append({"label": r.indicator.label, "pct": r.year_ago_pct,
-                            "pct2": r.current_pct, "travel": r.travel})
+                            "pct2": r.current_pct, "travel": r.travel,
+                            "est": "yes" if est else "no"})
         up = sum(r.travel == "tightening" for r in members)
         down = sum(r.travel == "cooling" for r in members)
         flat = len(members) - up - down
@@ -2196,6 +2221,7 @@ def labor_slack(readings, p: Palette, height: int = 640) -> alt.LayerChart:
     bdf, tdf = pd.DataFrame(bands), pd.DataFrame(tallies)
     order = [x["label"] for x in rows]
     keys = [c.key for c in labor.CHANNELS]
+    pencil = [x["label"] for x in rows if x["est"] == "yes"]
 
     travel_scale = alt.Scale(
         domain=["cooling", "tightening", "flat"],
@@ -2204,8 +2230,14 @@ def labor_slack(readings, p: Palette, height: int = 640) -> alt.LayerChart:
     # through different fields would otherwise merge their sorts and fall back
     # to alphabetical, scattering the channel groups.
     rows_scale = alt.Scale(domain=order, paddingInner=0, paddingOuter=0)
+    # A nowcast row's name is set in italics, in the muted ink.
+    is_pencil = f"indexof({json.dumps(pencil)}, datum.value) >= 0"
     row_axis = alt.Axis(title=None, labelFontSize=10, labelLimit=190, grid=False,
-                        ticks=False, domain=False, labelPadding=8)
+                        ticks=False, domain=False, labelPadding=8,
+                        labelFontStyle={"condition": {"test": is_pencil, "value": "italic"},
+                                        "value": "normal"},
+                        labelColor={"condition": {"test": is_pencil, "value": p.muted},
+                                    "value": p.ink_secondary})
     y_enc = alt.Y("label:N", sort=None, scale=rows_scale, axis=row_axis)
     x_enc = alt.X("pct:Q", scale=alt.Scale(domain=[0, 100]),
                   axis=alt.Axis(title="Percentile of 2000-present   —   more slack ← → less slack",
@@ -2225,11 +2257,19 @@ def labor_slack(readings, p: Palette, height: int = 640) -> alt.LayerChart:
         alt.Chart(pd.DataFrame({"x": [25, 50, 75]})).mark_rule(
             color=p.baseline, strokeWidth=1, strokeDash=[3, 3], opacity=0.8).encode(x="x:Q"),
     ]
+    if spans:
+        # Under everything a row carries: the nowcast's likely percentiles.
+        layers.append(alt.Chart(pd.DataFrame(spans)).mark_rule(
+            strokeWidth=_NOWCAST_RANGE_PX, strokeCap="round", color=p.muted,
+            opacity=_NOWCAST_RANGE_OPACITY[mode]).encode(
+                y=y_enc, x=alt.X("lo:Q", scale=alt.Scale(domain=[0, 100])), x2="hi:Q"))
     if not sdf.empty:
         layers.append(
             alt.Chart(sdf).mark_rule(strokeWidth=2.4, opacity=0.8).encode(
                 y=y_enc, x=x_enc, x2="pct2:Q",
-                color=alt.Color("travel:N", scale=travel_scale, legend=None))
+                color=alt.Color("travel:N", scale=travel_scale, legend=None),
+                strokeDash=alt.condition(alt.datum.est == "yes", alt.value(NOWCAST_DASH),
+                                         alt.value([1, 0])))
         )
         layers.append(
             alt.Chart(sdf).mark_point(
@@ -2237,9 +2277,10 @@ def labor_slack(readings, p: Palette, height: int = 640) -> alt.LayerChart:
                 y=y_enc, x=x_enc,
                 stroke=alt.Color("travel:N", scale=travel_scale, legend=None))
         )
+    printed, pencilled = df[df["est"] == "no"], df[df["est"] == "yes"]
     layers.append(
-        alt.Chart(df).mark_point(filled=True, size=100, stroke=p.surface, strokeWidth=1.8,
-                                 opacity=1).encode(
+        alt.Chart(printed).mark_point(filled=True, size=100, stroke=p.surface, strokeWidth=1.8,
+                                      opacity=1).encode(
             y=y_enc, x=x_enc,
             color=alt.Color("travel:N", scale=travel_scale, legend=None),
             tooltip=[alt.Tooltip("label:N", title="indicator"),
@@ -2251,6 +2292,28 @@ def labor_slack(readings, p: Palette, height: int = 640) -> alt.LayerChart:
                      alt.Tooltip("n:Q", title="observations"),
                      alt.Tooltip("approx:N", title="approximated")])
     )
+    if not pencilled.empty:
+        tips = [alt.Tooltip("label:N", title="indicator"),
+                alt.Tooltip("pct:Q", format=".1f", title="nowcast percentile"),
+                alt.Tooltip("range:N", title="likely range"),
+                alt.Tooltip("value:Q", format=".2f", title="estimate"),
+                alt.Tooltip("chance:N", title="vs last month"),
+                alt.Tooltip("travel:N", title="vs a year ago"),
+                alt.Tooltip("waits:N", title="awaiting"),
+                alt.Tooltip("as_of:N", title="month")]
+        layers.append(
+            alt.Chart(pencilled).mark_point(
+                filled=False, fill=p.surface, fillOpacity=1, size=_NOWCAST_RING_PX,
+                strokeWidth=1.9, strokeDash=NOWCAST_DASH, opacity=1).encode(
+                y=y_enc, x=x_enc,
+                color=alt.Color("travel:N", scale=travel_scale, legend=None),
+                tooltip=tips))
+        layers.append(
+            alt.Chart(pencilled).mark_point(filled=True, size=_NOWCAST_PIN_PX,
+                                            opacity=1).encode(
+                y=y_enc, x=x_enc,
+                color=alt.Color("travel:N", scale=travel_scale, legend=None),
+                tooltip=tips))
     if not tdf.empty:
         # The margin key: channel name in its type colour on the group's first
         # row, the tally of tightening / cooling / unchanged on the second.
@@ -2276,16 +2339,27 @@ def labor_diffusion(points, p: Palette, height: int = 260,
                     window_start: "date | None" = None,
                     recessions: "list[tuple[date, float]] | None" = None,
                     ) -> alt.LayerChart:
-    """Share of indicators tightening -- how BROAD the move is."""
+    """Share of indicators tightening -- how BROAD the move is.
+
+    A provisional month (one that counts nowcast votes) is reached by a dotted
+    run from the last complete month and marked with a hollow point."""
     rows = []
     for pt in points:
         if window_start is not None and pt.when < window_start:
             continue
         if pt.mom is not None:
-            rows.append({"when": pt.when, "share": pt.mom, "basis": "Month-over-month"})
+            rows.append({"when": pt.when, "share": pt.mom, "basis": "Month-over-month",
+                         "phase": "nowcast" if pt.provisional else "printed"})
         if pt.yoy is not None:
-            rows.append({"when": pt.when, "share": pt.yoy, "basis": "Year-over-year"})
+            rows.append({"when": pt.when, "share": pt.yoy, "basis": "Year-over-year",
+                         "phase": "nowcast" if pt.provisional else "printed"})
     df = pd.DataFrame(rows)
+    pencil = pd.DataFrame()
+    if not df.empty and (df["phase"] == "nowcast").any():
+        # The dotted run starts on the last printed point, so the two lines join.
+        last = df[df["phase"] == "printed"]["when"].max()
+        pencil = df[(df["phase"] == "nowcast") | (df["when"] == last)]
+        df = df[df["phase"] == "printed"]
 
     scale = alt.Scale(domain=["Month-over-month", "Year-over-year"],
                       range=[p.muted, p.ink_secondary])
@@ -2319,17 +2393,28 @@ def labor_diffusion(points, p: Palette, height: int = 260,
                 opacity=alt.condition(alt.datum.basis == "Year-over-year",
                                       alt.value(1.0), alt.value(0.55)))
     )
+    dotted = ends = None
+    if not pencil.empty:
+        colour = alt.Color("basis:N", scale=scale, legend=None)
+        fade = alt.condition(alt.datum.basis == "Year-over-year", alt.value(1.0), alt.value(0.55))
+        dotted = (alt.Chart(pencil).mark_line(strokeWidth=1.6, strokeDash=NOWCAST_DASH)
+                  .encode(x=x_enc, y=y_enc, color=colour, opacity=fade))
+        ends = (alt.Chart(pencil[pencil["phase"] == "nowcast"])
+                .mark_point(filled=True, fill=p.surface, size=34, strokeWidth=1.5)
+                .encode(x=x_enc, y=y_enc, stroke=colour, opacity=fade))
+    hover_df = pd.concat([df, pencil[pencil["phase"] == "nowcast"]]) if not pencil.empty else df
     sel = alt.selection_point(on="pointerover", nearest=True, fields=["when"], empty=False)
     hover = (
-        alt.Chart(df).mark_rule(color=p.muted, strokeWidth=1, opacity=0)
+        alt.Chart(hover_df).mark_rule(color=p.muted, strokeWidth=1, opacity=0)
         .encode(x=x_enc,
                 opacity=alt.condition(sel, alt.value(0.35), alt.value(0)),
                 tooltip=[alt.Tooltip("when:T", title="month", format="%b %Y"),
                          alt.Tooltip("basis:N", title="basis"),
-                         alt.Tooltip("share:Q", format=".0f", title="% tightening")])
+                         alt.Tooltip("share:Q", format=".0f", title="% tightening"),
+                         alt.Tooltip("phase:N", title="data")])
         .add_params(sel)
     )
-    layers = [b for b in (bands, half, lines, hover) if b is not None]
+    layers = [b for b in (bands, half, lines, dotted, ends, hover) if b is not None]
     return _apply(alt.layer(*layers), p, height)
 
 
@@ -2622,17 +2707,30 @@ def slack_heat_fill(pct: float, p: Palette) -> str:
     return _lerp_hex(p.surface, less if pct >= 50.0 else more, t)
 
 
-def labor_slack_heatmap(heat: "labor.Heatmap", p: Palette) -> str:
-    """The slack heatmap as HTML, matching the source grid's layout."""
+#: How far a nowcast cell's fill is washed toward the page: the same hue as the
+#: print it stands in for, at a little over half the weight.
+_NOWCAST_WASH = 0.42
+
+
+def labor_slack_heatmap(heat: "labor.Heatmap", p: Palette,
+                        awaiting: dict[str, str] | None = None) -> str:
+    """The slack heatmap as HTML, matching the source grid's layout.
+
+    A nowcast cell is washed, italic and ringed with a dashed rule inside its
+    edge; its column head is underlined dashed. `awaiting` names the release
+    each estimated row waits on, for the cell's hover."""
     if not heat.rows:
         return ""
 
     def esc(s: str) -> str:
         return (s.replace("&", "&amp;").replace("<", "&lt;")
-                .replace(">", "&gt;").replace('"', "&quot;"))
+                .replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;"))
 
+    pencil_months = {c.month for r in heat.rows for c in r.cells if c.estimated}
+    pencil_head = " est' title='provisional: the dashed cells are nowcasts"
     head = "".join(
-        f"<th class='h'>{m.strftime('%b')}<br><span class='yr'>{m.strftime('%y')}</span></th>"
+        f"<th class='h{pencil_head if m in pencil_months else ''}'>"
+        f"{m.strftime('%b')}<br><span class='yr'>{m.strftime('%y')}</span></th>"
         for m in heat.months)
 
     body: list[str] = []
@@ -2644,6 +2742,19 @@ def labor_slack_heatmap(heat: "labor.Heatmap", p: Palette) -> str:
         for cell in row.cells:
             if cell.pct is None:
                 cells.append("<td class='c na'></td>")
+                continue
+            if cell.estimated:
+                fill = _lerp_hex(slack_heat_fill(cell.pct, p), p.surface, _NOWCAST_WASH)
+                lo, hi = cell.band or (cell.pct, cell.pct)
+                what = ("NOWCAST, the survey before it carried" if cell.estimate.carried
+                        else "NOWCAST")
+                tip = (f"{ind.label} \u00b7 {cell.month:%b %Y}: {what} "
+                       f"\u2248{cell.pct:.0f}th percentile, likely {lo:.0f}\u2013{hi:.0f}"
+                       f" \u00b7 estimate {cell.value:,.2f}")
+                waits = (awaiting or {}).get(ind.key)
+                tip += f" \u00b7 awaiting {waits}" if waits else " \u00b7 not yet published"
+                cells.append(f"<td class='c est' title='{esc(tip)}' "
+                             f"style='background:{fill};color:{p.ink}'>{cell.pct:.0f}</td>")
                 continue
             fill = slack_heat_fill(cell.pct, p)
             tip = (f"{ind.label} · {cell.month.strftime('%b %Y')}: "
@@ -2664,16 +2775,18 @@ def labor_slack_heatmap(heat: "labor.Heatmap", p: Palette) -> str:
     stops = "".join(
         f"<span class='g' style='background:{slack_heat_fill(v, p)}'></span>"
         for v in range(0, 101, 5))
+    pencil = ("<span class='gx'><span class='sw'></span>dashed = nowcast, "
+              "awaiting its print</span>") if pencil_months else ""
     legend = (
         f"<div class='fomc-heatmap-legend'>"
         f"<span class='gl'>more slack</span>{stops}"
         f"<span class='gl'>less slack</span>"
         f"<span class='gt'>&nbsp;· percentile against each series' own history "
-        f"since {labor.BASE_START.year} · blank = not yet published</span></div>")
+        f"since {labor.BASE_START.year} · blank = not yet published</span>{pencil}</div>")
 
-    return (f"<table class='fomc-slackmap'>"
+    return (f"<div class='fomc-scroll'><table class='fomc-slackmap'>"
             f"<thead><tr><th class='nm'></th>{head}</tr></thead>"
-            f"<tbody>{''.join(body)}</tbody></table>{legend}")
+            f"<tbody>{''.join(body)}</tbody></table></div>{legend}")
 
 
 # ------------------------------------------ labour diffusion by channel (Labour tab)
@@ -2762,26 +2875,44 @@ def _channel_hover(pt, ch, basis: str, p: Palette, ink: dict[str, str]) -> str:
     and its latest value against the one it is compared with."""
     arrow = {1.0: (p.positive, "▲"), 0.5: (p.muted, "·"), 0.0: (p.negative, "▼"),
              None: (p.muted, _NBSP)}
+
+    def mark(v: float | None, estimated: bool) -> tuple[str, str]:
+        # A nowcast votes its odds of having tightened, drawn hollow: the
+        # arrow it is leaning to, not a print.
+        if not estimated or v is None:
+            return arrow[v]
+        return ((p.positive, "△") if v > 0.55 else (p.negative, "▽") if v < 0.45
+                else (p.muted, "◦"))
+
     vs = "yr ago" if basis == "yoy" else "mth ago"
     breadth = pt.breadth[ch.key]
     muted = f"<span style='color:{p.muted}'>"
     lines = [
         f"<span style='color:{ink[ch.key]}'><b>{html.escape(ch.label)}</b></span>"
         f"{_NBSP * 2}<b>{pt.contribution[ch.key]:+.2f} pp</b>",
-        f"{muted}{pt.when:%b %Y} · {_BASIS_SHORT[basis]} · {labor.DIFFUSION_SMOOTH}-mo avg"
+        f"{muted}{pt.when:%b %Y}{' nowcast' if pt.provisional else ''}"
+        f" · {_BASIS_SHORT[basis]} · {labor.DIFFUSION_SMOOTH}-mo avg"
         f" · breadth {'—' if breadth is None else f'{breadth:.2f}%'}"
         f" of {pt.reporting[ch.key]}</span>",
         f"{muted}{_pad('', _HOVER_LABEL_W)}{_pad('pp', 7, right=True)}{_NBSP * 2}"
         + _NBSP.join(f"{m:%b}" for m in pt.months) + f"{_NBSP * 2}latest vs {vs}</span>",
     ]
+    pencilled = False
     for key in ch.members:
         comp = pt.components[key]
-        marks = _NBSP.join(f"<span style='color:{arrow[v][0]}'>{_NBSP}{arrow[v][1]}{_NBSP}</span>"
-                           for v in comp.votes)
+        flags = comp.estimated or (False,) * len(comp.votes)
+        marks = _NBSP.join(
+            f"<span style='color:{c}'>{_NBSP}{g}{_NBSP}</span>"
+            for c, g in (mark(v, e) for v, e in zip(comp.votes, flags)))
+        now = _hover_num(comp.now)
+        if flags and flags[-1]:
+            pencilled, now = True, f"≈{now}"
         lines.append(
             f"{html.escape(_pad(labor.BY_KEY[key].label, _HOVER_LABEL_W))}"
             f"{_pad(f'{comp.contribution:+.2f}', 7, right=True)}{_NBSP * 2}{marks}{_NBSP * 2}"
-            f"{_hover_num(comp.now)} {muted}vs</span> {_hover_num(comp.prior)}")
+            f"{now} {muted}vs</span> {_hover_num(comp.prior)}")
+    if pencilled:
+        lines.append(f"{muted}△ ▽ hollow = nowcast, leaning that way; it votes its odds</span>")
     return "<br>".join(lines)
 
 
@@ -2799,26 +2930,40 @@ def labor_channels(points, p: Palette, basis: str = "yoy", height: int = 430,
     colours, ink = channel_colours(p), channel_ink(p)
     whens = [pt.when for pt in pts]
     seam = len(pts) <= _CHANNEL_SEAM_MONTHS
+    # A provisional month's bars are hatched: the colours hold, the stripes say
+    # part of the bar is a nowcast's expected vote.
+    hatch = dict(shape=["/" if pt.provisional else "" for pt in pts], fillmode="overlay",
+                 fgcolor=p.surface, size=5, solidity=0.38)
     for ch in labor.CHANNELS:
         fig.add_trace(go.Bar(
             x=whens, y=[pt.contribution[ch.key] for pt in pts], name=ch.label,
-            marker=dict(color=colours[ch.key],
+            marker=dict(color=colours[ch.key], pattern=hatch,
                         line=dict(color=p.surface, width=1.0 if seam else 0)),
             hovertext=[_channel_hover(pt, ch, basis, p, ink) for pt in pts],
             hovertemplate="%{hovertext}<extra></extra>",
             hoverlabel=dict(bordercolor=colours[ch.key])))
     # Straight segments, not a spline: the line is the sum of the bars, and a
-    # spline would overshoot their net between months.
-    fig.add_trace(go.Scatter(
-        x=whens, y=[pt.share - 50.0 for pt in pts], name="Headline", mode="lines",
-        line=dict(color=p.ink, width=2.2),
-        customdata=[[pt.share, pt.share - 50.0, pt.n] for pt in pts],
-        hovertemplate=("<b>Headline  %{customdata[0]:.2f}% tightening</b><br>"
-                       "<span style='color:" + p.muted + "'>%{x|%b %Y} · "
-                       f"{_BASIS_SHORT[basis]} · {labor.DIFFUSION_SMOOTH}-mo avg · "
-                       "%{customdata[1]:+.2f} pp from 50 · n = %{customdata[2]}</span>"
-                       "<extra></extra>"),
-        hoverlabel=dict(bordercolor=p.ink)))
+    # spline would overshoot their net between months. Into a provisional
+    # month it runs dotted, from the last complete one.
+    template = ("<b>Headline  %{customdata[0]:.2f}% tightening</b><br>"
+                "<span style='color:" + p.muted + "'>%{x|%b %Y}%{customdata[3]} · "
+                f"{_BASIS_SHORT[basis]} · {labor.DIFFUSION_SMOOTH}-mo avg · "
+                "%{customdata[1]:+.2f} pp from 50 · n = %{customdata[2]}</span>"
+                "<extra></extra>")
+    printed = [pt for pt in pts if not pt.provisional]
+    pencil = [pt for pt in pts if pt.provisional]
+    if pencil and printed:
+        pencil = [printed[-1]] + pencil
+    for run, dash in ((printed, "solid"), (pencil, "dot")):
+        if not run:
+            continue
+        fig.add_trace(go.Scatter(
+            x=[pt.when for pt in run], y=[pt.share - 50.0 for pt in run], name="Headline",
+            mode="lines", line=dict(color=p.ink, width=2.2, dash=dash),
+            showlegend=dash == "solid" or not printed,
+            customdata=[[pt.share, pt.share - 50.0, pt.n,
+                         " nowcast" if pt.provisional else ""] for pt in run],
+            hovertemplate=template, hoverlabel=dict(bordercolor=p.ink)))
 
     # Symmetric about 50 so a bar's length reads the same above and below; the
     # ticks are labelled as the share itself, the bars as distance from 50.
@@ -2832,19 +2977,26 @@ def labor_channels(points, p: Palette, basis: str = "yoy", height: int = 430,
     lo, hi = min(whens), max(whens)
     _recession_rects(fig, recessions, lo, hi)
     latest = pts[-1]
-    _readout(fig, f"{latest.when:%b %Y} · {_BASIS_SHORT[basis]}",
+    # A provisional month says so once, in the heading: the readout column is
+    # sized to its labels and has no room for a mark on every value.
+    est = "≈ " if latest.provisional else ""
+    _readout(fig, f"{est}{latest.when:%b %Y} · {_BASIS_SHORT[basis]}",
              [("Headline", f"{latest.share:.0f}%", p.ink)]
              + [(ch.label, f"{latest.contribution[ch.key]:+.1f}", ink[ch.key])
                 for ch in labor.CHANNELS], p)
 
     names = "  ·  ".join(f'<span style="color:{ink[ch.key]}"><b>{html.escape(ch.label)}</b></span>'
                          for ch in labor.CHANNELS)
+    pencil_key = "  ·  hatched = nowcast month" if latest.provisional else ""
     title = dict(text=(f"{names}<br><span style='color:{p.muted};font-size:11px'>"
-                       "Net contribution, pp from 50  ·  line = headline</span>"),
+                       f"Net contribution, pp from 50  ·  line = headline{pencil_key}</span>"),
                  x=0.0, xanchor="left", y=1.0, yanchor="top", pad=dict(t=6),
                  font=dict(size=12, color=p.ink_secondary))
-    bottom = _footer(fig, [f"Latest data: {latest.when:%B %Y}  ·  {latest.n} indicators "
-                           f"reporting  ·  {labor.DIFFUSION_SMOOTH}-month average  ·  "
+    estimated = sum(1 for c in latest.components.values() if c.estimated and c.estimated[-1])
+    data_line = (f"Latest data: {latest.when:%B %Y}, provisional ({estimated} of {latest.n} "
+                 "nowcast)" if latest.provisional else
+                 f"Latest data: {latest.when:%B %Y}  ·  {latest.n} indicators reporting")
+    bottom = _footer(fig, [f"{data_line}  ·  {labor.DIFFUSION_SMOOTH}-month average  ·  "
                            "Shading: technical recessions (two falling GDP quarters)  ·  Source: ABS, RBA, NAB",
                            vintage.line if vintage else ""], p)
     _monthly_frame(fig, p, height, whens, title, bottom, "d", top=_CHANNEL_TOP)
@@ -2883,7 +3035,7 @@ def labor_channel_breadth(points, p: Palette, height: int = 360,
         # Name and latest value only: four panels a row leave no room for more,
         # and each channel's series count is in the section's ? popover.
         b = latest.breadth[ch.key]
-        tail = f"{b:.0f}%" if b is not None else "—"
+        tail = f"{'≈' if latest.provisional else ''}{b:.0f}%" if b is not None else "—"
         return (f'<span style="color:{ink[ch.key]}"><b>{html.escape(ch.label)}</b></span>'
                 f'<span style="color:{p.muted}">  ·  </span><b>{tail}</b>')
 
@@ -2895,13 +3047,24 @@ def labor_channel_breadth(points, p: Palette, height: int = 360,
     lo, hi = min(whens), max(whens)
     for i, ch in enumerate(labor.CHANNELS):
         r, c = i // cols + 1, i % cols + 1
-        xs, ys = _with_gaps([(pt.when, pt.breadth[ch.key]) for pt in pts
-                             if pt.breadth[ch.key] is not None])
+        have = [pt for pt in pts if pt.breadth[ch.key] is not None]
+        printed = [pt for pt in have if not pt.provisional]
+        xs, ys = _with_gaps([(pt.when, pt.breadth[ch.key]) for pt in printed])
         fig.add_trace(go.Scatter(
             x=xs, y=ys, mode="lines", name=ch.label, connectgaps=False,
             line=dict(color=colours[ch.key], width=2),
             hovertemplate=f"{ch.label}: %{{y:.2f}}% tightening<extra></extra>"),
             row=r, col=c)
+        # Into a provisional month: dotted, from the last complete one.
+        pencil = [pt for pt in have if pt.provisional]
+        if pencil and printed:
+            run = [printed[-1]] + pencil
+            fig.add_trace(go.Scatter(
+                x=[pt.when for pt in run], y=[pt.breadth[ch.key] for pt in run],
+                mode="lines", name=f"{ch.label} (nowcast)",
+                line=dict(color=colours[ch.key], width=2, dash="dot"),
+                hovertemplate=f"{ch.label}: %{{y:.2f}}% tightening, nowcast<extra></extra>"),
+                row=r, col=c)
         fig.add_hline(y=50, line=dict(color=p.baseline, width=1, dash="dot"),
                       row=r, col=c)
         _recession_rects(fig, recessions, lo, hi, row=r, col=c)
@@ -3083,9 +3246,10 @@ def wpi_heatmap_table(wpi: dict, shares: dict, p: Palette) -> str:
     legend = ("<div class='fomc-heatmap-legend'><span class='gl'>low</span>" + stops
               + "<span class='gl'>high</span><span class='gt'>&nbsp;· colour scaled within "
                 "each row (row min → row max)</span></div>")
-    return ("<table class='fomc-heatmap'><thead><tr><th class='sh'>share of jobs</th>"
+    return ("<div class='fomc-scroll'><table class='fomc-heatmap'><thead><tr>"
+            "<th class='sh'>share of jobs</th>"
             f"<th class='nm'>Industry</th>{head}</tr></thead>"
-            f"<tbody>{''.join(body)}</tbody></table>{legend}")
+            f"<tbody>{''.join(body)}</tbody></table></div>{legend}")
 
 
 # ---------------------------------------------------------------------------
