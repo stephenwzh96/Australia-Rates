@@ -27,3 +27,6 @@ meetings/.research_backups/
 # Logs
 *.log
 logs/
+
+# The verdict rail's flash cards: a local view, like the run history.
+meetings/_flash_cards.json
