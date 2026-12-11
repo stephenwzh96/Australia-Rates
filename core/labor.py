@@ -112,10 +112,11 @@ INDICATORS: tuple[Indicator, ...] = (
               note="The margin that turns first: young workers are hired last and "
                    "let go first."),
     Indicator("mtu", "Medium-Term Unemp", ("MTU",), -1, "level",
-              lag_days=LAG_LF_DETAILED, source="ABS LF Detailed",
+              lag_days=LAG_LF_DETAILED, source="ABS LF Detailed (14a), then UDJ1",
               note="Unemployed one to twelve months, % of the labour force -- the "
                    "duration the RBA reads, since the long-term pool moves on a "
-                   "multi-year horizon. Stops at Mar 2026 with the survey changes."),
+                   "multi-year horizon. Table 14a to Mar 2026, when Labour Force, "
+                   "Detailed ceased; the Labour Force's UDJ1 pivot from April."),
     Indicator("f_nu", "NILF to Unemp Flow", ("F_NU",), -1, "level", approximate=True,
               lag_days=LAG_LF_DETAILED, source="ABS gross flows (LMS1)",
               note="Entrants landing in unemployment rather than a job, as a share "
