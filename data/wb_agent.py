@@ -142,22 +142,28 @@ def _run(prompt: str, system: str, model: str | None, timeout: int) -> str:
     return out
 
 
-def research_many(prompts: list[str], system: str = "",
+def research_many(prompts: list[str], system: str | list[str] = "",
                   model: str | None = None,
                   timeout: int = TIMEOUT_SECONDS,
                   concurrency: int = MAX_CONCURRENCY,
                   on_progress: Callable[[int, int], None] | None = None
                   ) -> list[tuple[str, str | None]]:
-    """Run several research tasks at once. One `(answer, error)` per prompt."""
+    """Run several research tasks at once. One `(answer, error)` per prompt.
+    `system` is one prompt for all, or a list with one per prompt.
+
+    This CLI has no hooks and no output schema, so there is no paced or
+    structured run here: a caller that needs one (Trade recs) degrades to a
+    single `research` call whose answer it parses as JSON itself."""
     ok, why = available()
     if not ok:
         return [("", why) for _ in prompts]
     if not prompts:
         return []
+    systems = list(system) if isinstance(system, list) else [system] * len(prompts)
 
-    def one(p: str) -> tuple[str, str | None]:
+    def one(p: str, sys_prompt: str) -> tuple[str, str | None]:
         try:
-            return _run(p, system, model, timeout), None
+            return _run(p, sys_prompt, model, timeout), None
         except AgentFailure as exc:
             return "", str(exc)
         except Exception as exc:                    # noqa: BLE001
@@ -165,7 +171,8 @@ def research_many(prompts: list[str], system: str = "",
 
     results: list[tuple[str, str | None]] = [("", "")] * len(prompts)
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
-        futures = {pool.submit(one, p): i for i, p in enumerate(prompts)}
+        futures = {pool.submit(one, p, sp): i
+                   for i, (p, sp) in enumerate(zip(prompts, systems))}
         pending: set = set(futures)
         reported = 0
         while pending:
