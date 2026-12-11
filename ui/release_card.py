@@ -346,10 +346,10 @@ def _playbook(ctx: Ctx, day, card: dict, base_ctx, market_bp) -> None:
     pay = float(st.session_state[pk] or entry)
     outcomes = release_prep.playbook(card, pb)
 
-    def pnl_usd(o) -> float | None:
+    def pnl_aud(o) -> float | None:
         if o.action == release_prep.ACTION_UNSET or o.pnl_bp == 0:
-            return o.pnl_usd
-        return o.pnl_bp * owned_lots * pb.dv01 if is_position and owned_lots else o.pnl_usd
+            return o.pnl_aud
+        return o.pnl_bp * owned_lots * pb.dv01 if is_position and owned_lots else o.pnl_aud
 
     def lots(o) -> int:
         if is_position and owned_lots:
@@ -362,7 +362,7 @@ def _playbook(ctx: Ctx, day, card: dict, base_ctx, market_bp) -> None:
 
     kelly = sizing.fraction_label(sizing.snap_fraction(M.kelly_fraction))
     capture = f", {pb.capture:.0%} capture" if pb.capture < 1.0 - 1e-9 else ""
-    worst = min((pnl_usd(o) or 0.0) for o in outcomes)
+    worst = min((pnl_aud(o) or 0.0) for o in outcomes)
     if is_position:
         caption = (f"{pb.contract_label} · DV01 A${pb.dv01:,.2f}/lot/bp{capture} · sized at the "
                    f"lots you own" + (f" · A${owned_lots * pb.dv01:,.0f}/bp · worst scenario "
@@ -414,8 +414,8 @@ def _playbook(ctx: Ctx, day, card: dict, base_ctx, market_bp) -> None:
         ["Fair (my q)"] + [cell(o, lambda x: f"{x.fair_bp:.1f}bp") for o in outcomes],
         ["Market move (bp)"] + [cell(o, lambda x: f"{x.delta_rate_bp:+.1f}bp") for o in outcomes],
         ["Your trade (bp)"] + [cell(o, lambda x: f"{x.pnl_bp:+.1f}bp") for o in outcomes],
-        ["Your trade (A$)"] + ["—" if o.action == unset or pnl_usd(o) is None
-                              else f"{pnl_usd(o):+,.0f}" for o in outcomes],
+        ["Your trade (A$)"] + ["—" if o.action == unset or pnl_aud(o) is None
+                              else f"{pnl_aud(o):+,.0f}" for o in outcomes],
         ["Edge vs your q"] + [cell(o, lambda x: f"{x.edge_bp:.1f}bp") for o in outcomes],
         ["Edge at your level"] + [cell(o, lambda x: f"{x.own_edge_bp:+.1f}bp") for o in outcomes],
         ["Expected at size (A$)"] + ["—" if o.action == unset or not lots(o)
@@ -445,7 +445,7 @@ def _playbook(ctx: Ctx, day, card: dict, base_ctx, market_bp) -> None:
         unreachable = not is_position and not executable(o)
         colours[(idx["Your trade (bp)"], i)] = P.muted if unreachable else pnl_colour(o.pnl_bp, P)
         colours[(idx["Your trade (A$)"], i)] = (P.muted if unreachable
-                                              else pnl_colour(pnl_usd(o) or 0.0, P))
+                                              else pnl_colour(pnl_aud(o) or 0.0, P))
         level = o.pay_level if o.pay_level is not None else pay
         winning = o.new_points >= level if o.side == "back" else o.new_points <= level
         colours[(idx["Market after print"], i)] = P.positive if winning else P.negative
@@ -489,7 +489,7 @@ def _playbook(ctx: Ctx, day, card: dict, base_ctx, market_bp) -> None:
             receive_level=None if is_position else card.get("receive_level_bp")),
             width="stretch", theme=None)
     with g2:
-        st.altair_chart(charts.playbook_pnl([dcreplace(o, pnl_usd=pnl_usd(o)) for o in outcomes], P),
+        st.altair_chart(charts.playbook_pnl([dcreplace(o, pnl_aud=pnl_aud(o)) for o in outcomes], P),
                         width="stretch", theme=None)
     C.note("Absolute levels not shown — enter the contract price on the Path tab to anchor them."
            if pb.anchor_price is None else

@@ -302,7 +302,7 @@ class ScenarioOutcome:
     lots: int
     breach: bool                # sized past the daily limit
     pnl_bp: float = 0.0
-    pnl_usd: float | None = None
+    pnl_aud: float | None = None
     pay_level: float | None = None
     side: str = "back"
     q: float = 0.0
@@ -386,7 +386,7 @@ def resolve(scenario: str, move_bp: float | None, ctx: TradeContext,
     lots, breach = 0, False
     if action in (ACTION_REC, ACTION_PAY):
         lots, breach = _size_at(trade_level, trade_side, ctx)
-    pnl_usd = pnl_bp * lots * ctx.dv01 if lots else None
+    pnl_aud = pnl_bp * lots * ctx.dv01 if lots else None
 
     return ScenarioOutcome(
         name=scenario, move_bp=move if sign != 0 else 0.0,
@@ -394,7 +394,7 @@ def resolve(scenario: str, move_bp: float | None, ctx: TradeContext,
         new_implied=implied_probability(new_points, ctx.size),
         edge_bp=edge_bp, best_side=best_side, action=action, clamped=clamped,
         delta_rate_bp=delta_rate_bp, delta_price=delta_price, price=price,
-        lots=lots, breach=breach, pnl_bp=pnl_bp, pnl_usd=pnl_usd,
+        lots=lots, breach=breach, pnl_bp=pnl_bp, pnl_aud=pnl_aud,
         pay_level=trade_level, side=trade_side,
         q=ctx.q, fair_bp=ctx.fair, own_edge_bp=own_edge_bp,
         leg=leg(trade_side, ctx.direction))
@@ -580,8 +580,8 @@ def trigger_lines(day: ReleaseDay, card: dict,
         line = (f"{threshold or outcome.name.title()} → market "
                 f"{outcome.new_points:.1f}bp · your {word}{where} "
                 f"{pnl_bp:+.1f}bp")
-        if outcome.pnl_usd is not None:
-            line += f" ({outcome.pnl_usd:+,.0f})"
+        if outcome.pnl_aud is not None:
+            line += f" ({outcome.pnl_aud:+,.0f})"
         if outcome.lots:
             line += f" · {outcome.lots} lots"
         out.append(line)

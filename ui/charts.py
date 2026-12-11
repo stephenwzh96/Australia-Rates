@@ -1906,7 +1906,7 @@ def playbook_pnl(
     for o in outcomes:
         if o.action == "no move set":
             continue
-        pnl = o.pnl_usd or 0.0
+        pnl = o.pnl_aud or 0.0
         rows.append({"label": o.name.title(), "pnl": pnl,
                      "money": f"{'-' if pnl < 0 else '+'}A${abs(pnl):,.0f}",
                      "sign": "pos" if pnl >= 0 else "neg"})
