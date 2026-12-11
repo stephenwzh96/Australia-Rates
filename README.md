@@ -151,6 +151,22 @@ than two:
 - an **x-axis fitted to the window** — month-year labels under three years,
   years beyond. Without it a 1Y window prints "2026" four times.
 
+The trade itself works the same way too:
+
+- **a hold is a tradeable event.** "Hold vs hike" and "hold vs cut" price a
+  hold against the one move the strip prices; backing the hold is fading that
+  move, so every figure is the mirrored move trade's or its complement. The
+  Board holds at most meetings, so this is the common Australian trade.
+- **a stop can be review only** (Path tab): the Monte Carlo and the stop-cost
+  split then score the target alone.
+- **the Curve tab's meeting spread matrix** solves any pair of RBA meetings,
+  IB months or IR bills into the meetings it carries, in bp or A$ a lot, with a
+  decision carry ladder for the next decision. Its history, z-scores and
+  decision-day reactions appear once ten ASX settlement days are kept: ASX
+  publishes no contract price history, so the app files each day it is opened.
+- **the IR scenario grid remembers** its paths, size, contracts and typed
+  BBSW − cash basis in `meetings/.ui_prefs.json` (local, untracked).
+
 ## The Labour tab
 
 Nine full-employment indicators, each scored as a **z-score against its own
@@ -348,6 +364,8 @@ core/                 Pure calculation -- no Streamlit imports
   employment.py       full-employment z-scores, sign conventions, panel
   inflation.py        CPI hierarchy, breadth, composition, cycle split
   macro.py            Westpac CIO macro slide: 23 momentum z-scores, seeded
+  montecarlo.py       exit-path simulation, touch counts, fan chart samples
+  meeting_spreads.py  spread matrix, per-meeting carry, kept-day history
 data/asx.py           IB and IR strips, settlement-first
 data/rba.py           statistical tables, keyless CSV
 data/abs.py           ABS Labour Force and CPI Excel time series

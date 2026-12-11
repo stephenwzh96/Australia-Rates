@@ -273,6 +273,7 @@ Australian instruments, and what the pass found in the Australian data.
 | Review-only stop | Same. The Monte Carlo and stop-cost split then score the target alone, with the stop at the market bound | Exact |
 | Scenario grid remembers its settings | On the IR (bank bill) grid: paths, size, direction, contracts and a typed BBSW − cash basis, in a local `meetings/.ui_prefs.json` | Exact |
 | Sidebar open on every load, row-built level panels, compact/outlined table cells, multi-colour legend glyphs | Same | Exact |
+| Meeting spread matrix with a decision carry ladder (Curve tab) | One node per RBA meeting, from the IB strip, or per IB contract (each meeting weighted by the month's capture) or per IR contract (by its share of the bill's 90 days; the remainder is BBSW − OIS basis). Carry in bp or A$ a lot, each leg at its own DV01. History, z-scores and decision-day reactions wait for 10 kept ASX settlement days: ASX publishes no price history, so the app files each day it is opened | Close (history accrues) |
 
 ### Calculation fixes (each live on the strip as it stood)
 
@@ -285,6 +286,15 @@ Australian instruments, and what the pass found in the Australian data.
 - **Daily-limit veto on lots.** Rounding to the nearest lot could carry the
   loss past the daily cap while the rung still read "pass". The veto checks the
   lots actually put on, on IB (A$24.66) and on IR at its level-dependent DV01.
+- **Fan chart vs counts.** A partial target typed beyond the target pulled the
+  fan chart's sample exits to it while the counts ignored it. One barrier rule
+  feeds both.
+- **Carry read on an unpriced trade.** The sidebar's unpriced default is a
+  hike, so a strip pricing cuts read "one hike fewer" beside a "Cut 25"
+  figure. The trade's move sets the read only once it is priced.
+- **Research backups** named a stampless run with an unimported `clock`, so
+  filing it raised. Found by ruff, now configured in `pyproject.toml` as in the
+  FOMC app.
 
 ### Data the pass found had moved
 
