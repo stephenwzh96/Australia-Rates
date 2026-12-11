@@ -119,7 +119,7 @@ def slack_and_diffusion(ctx: Ctx):
     st.altair_chart(charts.labor_slack(readings, P, height=26 * len(readings) + 60,
                                        awaiting=awaiting),
                     width="stretch", theme=None)
-    C.stat_row(_waiting_on(live, month, window, as_of, P))
+    C.stat_row(_waiting_on(live, month, window, as_of, P, _scheduled(as_of)))
     filled = f"{shown:%B %Y}" if shown else "the latest print"
     note = (f"Hollow dot a year ago, filled dot {filled}"
             + (". A dotted ring is a nowcast, the shaded capsule the central two-thirds of "
@@ -253,9 +253,34 @@ def _due(ind: labor.Indicator, month: date, as_of: date | None = None) -> date:
     return due
 
 
-def _waiting_on(live, month, window: int, as_of: date, P) -> list[tuple[str, str, str | None]]:
+#: The board's release names -> the economic calendar's, for those the
+#: calendar dates exactly (the ABS publishes its release days ahead).
+_CALENDAR_NAME = {labor.RELEASE_NAMES[labor.LAG_LABOUR_FORCE]: econ_calendar.LABOUR,
+                  labor.RELEASE_NAMES[labor.LAG_WPI]: econ_calendar.WPI}
+
+#: A scheduled print stands in for the typical lag only when it is this close:
+#: further off, it is another month's print.
+_SCHEDULE_WINDOW_DAYS = 21
+
+
+def _scheduled(as_of: date) -> dict[str, date]:
+    """The next scheduled print of each release the calendar dates, by the
+    board's name for it."""
+    out = {}
+    for name, cal in _CALENDAR_NAME.items():
+        when = src.next_release(cal, as_of)
+        if when is not None:
+            out[name] = when
+    return out
+
+
+def _waiting_on(live, month, window: int, as_of: date, P,
+                scheduled: dict[str, date] | None = None
+                ) -> list[tuple[str, str, str | None]]:
     """The month in waiting, and each release it waits on, soonest first.
-    Stalled and discontinued rows wait on nothing (`labor.gating_months`)."""
+    Stalled and discontinued rows wait on nothing (`labor.gating_months`).
+    A release's `scheduled` day, when near its typical one, replaces it: the
+    typical lag can land on a weekend (Nov's Labour Force, "Sat 19 Dec")."""
     if month is None:
         return []
     nxt = labor.month_after(month)
@@ -274,12 +299,18 @@ def _waiting_on(live, month, window: int, as_of: date, P) -> list[tuple[str, str
             pending.setdefault(release, []).append(due)
     if not pending:
         return [(f"{nxt:%b %Y}", "complete", P.good)]
+    # The last row's date completes a release's share of the month.
+    last = {release: max(dues) for release, dues in pending.items()}
+    for release, due in last.items():
+        when = (scheduled or {}).get(release)
+        if when is not None and when >= as_of and                 abs((when - due).days) <= _SCHEDULE_WINDOW_DAYS:
+            last[release] = when
     items = [(f"{nxt:%b %Y} waits on", f"{sum(map(len, pending.values()))} of {len(gating)}",
               None)]
-    ordered = sorted(pending.items(), key=lambda kv: max(kv[1]))
+    ordered = sorted(pending.items(), key=lambda kv: last[kv[0]])
     for i, (release, dues) in enumerate(ordered):
         # The last release completes the month: that date is the one to watch.
-        items.append((f"{release} ×{len(dues)}", f"≈ {max(dues):%a %d %b}",
+        items.append((f"{release} ×{len(dues)}", f"≈ {last[release]:%a %d %b}",
                       P.select if i == len(ordered) - 1 else None))
     return items
 

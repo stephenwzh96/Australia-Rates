@@ -489,3 +489,20 @@ def test_a_replay_never_shows_a_due_date_behind_its_as_of():
     wpi = labor.BY_KEY["wpi"]
     assert tab._due(wpi, date(2026, 9, 1)) == date(2026, 11, 17)          # live: typical
     assert tab._due(wpi, date(2026, 9, 1), date(2026, 11, 25)) > date(2026, 11, 25)
+
+
+def test_the_board_takes_the_abs_scheduled_day_over_the_typical_lag(data):
+    """November's Labour Force typically lands 48 days on, a Saturday; the ABS
+    has scheduled it for Thursday 17 Dec, and the board says so. A scheduled
+    print far from the typical day belongs to another month and is ignored."""
+    from ui import labour_panels as tab
+    cut = labor.through_month(data, OCT)
+    lf = labor.RELEASE_NAMES[labor.LAG_LABOUR_FORCE]
+
+    def shown(scheduled):
+        rows = tab._waiting_on(cut, OCT, 12, NOV, LIGHT, scheduled)
+        return next(v for label, v, _ in rows if label.startswith(lf))
+
+    assert shown(None) == "≈ Sat 19 Dec"
+    assert shown({lf: date(2026, 12, 17)}) == "≈ Thu 17 Dec"
+    assert shown({lf: date(2027, 1, 21)}) == "≈ Sat 19 Dec"
