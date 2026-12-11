@@ -538,6 +538,11 @@ hr, [data-testid="stDivider"] { margin: 0.6rem 0 !important; opacity: 0.5; }
 .fomc-legend-icon { width: 0.95rem; height: 0.95rem; flex: none; display: block; }
 
 .fomc-note { font-size: 0.75rem; color: var(--fomc-muted, inherit); line-height: 1.45; }
+/* Scenario prices, vs market: what a positive or negative cell means, set
+   above the note in the page's ink so it reads first. */
+.scn-key { font-size: 0.78rem; line-height: 1.45; margin: 0.35rem 0 0.1rem;
+           padding-left: 0.55rem; border-left: 2px solid var(--fomc-select); }
+.scn-key b { font-family: var(--fomc-num); font-weight: 600; margin-right: 0.15rem; }
 /* `st.caption` in the main pane reads exactly as a `C.note`: one voice for
    every small line of explanation, whichever call drew it. */
 [data-testid="stMain"] [data-testid="stCaptionContainer"],
