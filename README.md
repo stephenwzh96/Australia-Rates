@@ -163,7 +163,7 @@ The trade itself works the same way too:
   IB months or IR bills into the meetings it carries, in bp or A$ a lot, with a
   decision carry ladder for the next decision. Its history, z-scores and
   decision-day reactions appear once ten ASX settlement days are kept: ASX
-  publishes no contract price history, so the app files each day it is opened.
+  publishes no contract price history, so the app keeps each day while its server runs.
 - **the IR scenario grid remembers** its paths, size, contracts and typed
   BBSW − cash basis in `meetings/.ui_prefs.json` (local, untracked).
 - **Trade recs** runs four researchers in parallel, then a paced strategist
