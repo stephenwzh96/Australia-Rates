@@ -568,6 +568,36 @@ def save_recs_run(record: dict[str, Any],
 
 
 # --------------------------------------------------------------------------
+# Flash cards
+# --------------------------------------------------------------------------
+#
+# Trades taken off a recs run onto the verdict rail (`ui.flash_cards`): a
+# snapshot of the recommendation and the run it came from, newest first. Its
+# own file, so a card outlives the run history's cap and keeps its own age.
+
+FLASH_CARDS_FILE = MEETINGS_DIR / "_flash_cards.json"
+
+
+def load_flash_cards() -> list[dict[str, Any]]:
+    """Every card on the rail, newest first. `[]` when none or unreadable."""
+    try:
+        cards = _read(FLASH_CARDS_FILE).get("cards") if FLASH_CARDS_FILE.exists() else []
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [c for c in cards or [] if isinstance(c, dict) and c.get("id")]
+
+
+def save_flash_card(card: dict[str, Any]) -> None:
+    """Put a card on the rail, first; the same trade again replaces itself."""
+    rest = [c for c in load_flash_cards() if c["id"] != card["id"]]
+    _write(FLASH_CARDS_FILE, {"cards": [card] + rest})
+
+
+def remove_flash_card(card_id: str) -> None:
+    _write(FLASH_CARDS_FILE, {"cards": [c for c in load_flash_cards() if c["id"] != card_id]})
+
+
+# --------------------------------------------------------------------------
 # Release prep cards
 # --------------------------------------------------------------------------
 #

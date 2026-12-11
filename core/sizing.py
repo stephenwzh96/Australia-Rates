@@ -521,3 +521,112 @@ def step_up_verdict(frm: Rung, to: Rung) -> str:
     flag = "" if to.within_daily_limit else "  — but that breaches the daily limit."
     return (f"{frm.label} to {to.label}: A${extra:,.0f} more at risk buys "
             f"{gained:+.1f}pp of growth.{flag}")
+
+
+# --------------------------------------------------------------------------
+# Several outcomes -- a trade rec's scenarios -- sized the desk's way
+# --------------------------------------------------------------------------
+
+#: Bisection cap for the outcome Kelly: 1e-12 is reached in about 40 steps.
+MAX_BISECT_STEPS = 200
+
+
+def growth_rate_outcomes(f: float, outcomes: Sequence[tuple[float, float]],
+                         loss_bp: float) -> float:
+    """Expected log growth per bet at bankroll fraction `f`, over outcomes
+    (probability, P&L in bp), `f` being what the worst one (`loss_bp`) loses.
+    With two outcomes it is `growth_rate` exactly."""
+    if f <= 0.0:
+        return 0.0
+    total = 0.0
+    for p, x in outcomes:
+        w = 1.0 + f * x / loss_bp
+        if w <= 0.0:
+            return float("-inf")
+        total += p * math.log(w)
+    return total
+
+
+def kelly_fraction_outcomes(outcomes: Sequence[tuple[float, float]]) -> float:
+    """The growth-optimal bankroll fraction over several outcomes: where the
+    slope of `growth_rate_outcomes` is zero. 0 when the bet has no edge."""
+    loss_bp = -min(x for _, x in outcomes)
+    if loss_bp <= 0:
+        return 0.0
+
+    def slope(f: float) -> float:
+        return sum(p * (x / loss_bp) / (1.0 + f * x / loss_bp) for p, x in outcomes)
+
+    if slope(0.0) <= EDGE_EPSILON:
+        return 0.0
+    lo, hi = 0.0, 1.0 - 1e-12
+    if slope(hi) > 0:
+        return hi
+    for _ in range(MAX_BISECT_STEPS):
+        mid = (lo + hi) / 2.0
+        if slope(mid) > 0:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 1e-12:
+            break
+    return (lo + hi) / 2.0
+
+
+@dataclass(frozen=True)
+class OutcomeSize:
+    """A trade with several outcomes on the desk's own sizing rung: the same
+    arithmetic as `build_ladder`'s, so a trade rec's card and the desk's read
+    the same. Dollars are A$. `error` says why there is no size."""
+    label: str
+    f_star: float = 0.0
+    f: float = 0.0
+    max_loss: float = 0.0              # f x max_drawdown -- A$ lost in the worst outcome
+    position_dv01: float = 0.0
+    contracts: int = 0
+    max_gain: float = 0.0
+    expected_pnl: float = 0.0
+    growth_share: float = 0.0
+    annualised: float = 0.0
+    within_daily_limit: bool = True
+    error: str | None = None
+
+    @property
+    def status(self) -> str:
+        return "pass" if self.within_daily_limit else "breach"
+
+
+def size_outcomes(outcomes: Sequence[tuple[float, float]], ev_bp: float, dv01: float,
+                  max_drawdown: float = DEFAULT_MAX_DRAWDOWN,
+                  daily_limit: float = DEFAULT_DAILY_LIMIT,
+                  bets_per_year: int = DEFAULT_BETS_PER_YEAR,
+                  multiple: float = 1.0 / 3.0) -> OutcomeSize:
+    """The desk's Kelly rung for a trade with several outcomes: stake
+    `multiple` of the growth-optimal fraction of `max_drawdown`, lost in the
+    worst outcome; the lots, dollars and growth follow as on the desk. The
+    limit check is `build_ladder`'s: the Kelly dollars and the rounded lots'
+    own loss both inside the daily limit."""
+    label = fraction_label(multiple)
+    if not outcomes:
+        return OutcomeSize(label, error="no outcomes to size on")
+    loss_bp = -min(x for _, x in outcomes)
+    gain_bp = max(x for _, x in outcomes)
+    if loss_bp <= 0 or dv01 <= 0 or max_drawdown <= 0:
+        return OutcomeSize(label, error="no downside, DV01 or drawdown budget to size on")
+    f_star = kelly_fraction_outcomes(outcomes)
+    if f_star <= EDGE_EPSILON:
+        return OutcomeSize(label, error="no edge — do not size")
+    f = f_star * multiple
+    risked = f * max_drawdown
+    position_dv01 = risked / loss_bp
+    contracts = int(round(position_dv01 / dv01))
+    peak = growth_rate_outcomes(f_star, outcomes, loss_bp)
+    g = growth_rate_outcomes(f, outcomes, loss_bp)
+    return OutcomeSize(
+        label=label, f_star=f_star, f=f, max_loss=risked, position_dv01=position_dv01,
+        contracts=contracts, max_gain=gain_bp * position_dv01,
+        expected_pnl=ev_bp * position_dv01,
+        growth_share=(g / peak) if peak > 0 else 0.0,
+        annualised=annualised_growth(g, bets_per_year),
+        within_daily_limit=(risked <= daily_limit
+                            and contracts * loss_bp * dv01 <= daily_limit + 1e-6))

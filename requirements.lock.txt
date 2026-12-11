@@ -45,12 +45,14 @@ pydeck==0.9.3
 pyflakes==4.0.1
 pygments==2.20.0
 pyjwt==2.15.1
+pypdfium2==5.12.1
 pytest==9.1.1
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.4
 python-multipart==0.0.32
 pywin32==312
 referencing==0.37.0
+reportlab==4.5.1
 requests==2.34.2
 rpds-py==2026.6.3
 six==1.17.0

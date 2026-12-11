@@ -268,6 +268,18 @@ h4 { font-size: 0.8rem  !important; margin: 0.5rem 0 0.15rem !important; }
 }
 .fomc-verdict-sec:first-of-type { border-top: none; margin-top: 0.2rem; padding-top: 0; }
 
+/* The rail's stepper (ui/flash_cards.py): the desk's trade, then each card. */
+.st-key-rail_step { margin-bottom: -0.35rem; }
+.fc-step { display: flex; flex-direction: column; align-items: center; gap: 0.2rem; line-height: 1.2; }
+.fc-step > span:first-child { font-size: 0.74rem; font-weight: 600; white-space: nowrap; }
+.fc-pips { display: inline-flex; gap: 4px; align-items: center; }
+.fc-pips i { width: 5px; height: 5px; border-radius: 50%; background: var(--fomc-hair-strong); }
+.fc-pips i.desk { border-radius: 1px; }
+.fc-pips i.on { background: var(--fomc-select); }
+.fc-bar-label { font-size: var(--fomc-fig-label); font-weight: 600; text-transform: uppercase;
+                letter-spacing: 0.09em; color: var(--fomc-muted, inherit); white-space: nowrap; }
+
+
 /* ------------------------------------------------------------ headings */
 
 .fomc-h {
@@ -763,18 +775,24 @@ hr, [data-testid="stDivider"] { margin: 0.6rem 0 !important; opacity: 0.5; }
                  font-size: 0.68rem; color: var(--fomc-muted, inherit); }
 .rx-today::after { content: ""; position: absolute; left: -3px; top: calc(1.25rem - 3px); width: 7px;
                    height: 7px; border-radius: 50%; background: var(--fomc-ink, currentColor); }
-.rx-pin { position: absolute; top: 1.25rem; transform: translateX(-50%); display: flex;
-          flex-direction: column; align-items: center; text-align: center; white-space: nowrap; }
-.rx-pin.near-start { transform: translateX(-1px); align-items: flex-start; text-align: left; }
-.rx-pin.near-end { transform: translateX(calc(-100% + 1px)); align-items: flex-end; text-align: right; }
-.rx-pin-mark { width: 2px; height: 1rem; margin-top: -0.3rem; background: currentColor; border-radius: 1px; }
-.rx-pin-date { font-family: var(--fomc-num); font-size: 0.72rem; font-weight: 600; margin-top: 0.2rem; }
+/* Ticks sit on their dates; labels go in rows, one per group of near dates. */
+.rx-pin-mark { position: absolute; top: 0.95rem; width: 2px; height: 1rem; margin-left: -1px;
+               background: currentColor; border-radius: 1px; }
+.rx-pins { position: absolute; top: 2.15rem; transform: translateX(-50%); display: flex;
+           gap: 1.1rem; align-items: flex-start; white-space: nowrap; }
+.rx-pins.near-start { transform: translateX(-1px); }
+.rx-pins.near-end { transform: translateX(calc(-100% + 1px)); }
+.rx-pin { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.rx-pins.near-start .rx-pin { align-items: flex-start; text-align: left; }
+.rx-pins.near-end .rx-pin { align-items: flex-end; text-align: right; }
+.rx-pin-date { font-family: var(--fomc-num); font-size: 0.72rem; font-weight: 600; }
 .rx-pin-name { font-size: 0.7rem; color: var(--fomc-ink2, inherit); }
 .rx-pin-what { font-size: 0.68rem; color: var(--fomc-muted, inherit); display: inline-flex;
                gap: 0.3rem; align-items: center; }
-.rx-pin.rx-rec { color: var(--fomc-pos); }
-.rx-pin.rx-pay { color: var(--fomc-neg); }
-.rx-pin.rx-curve, .rx-pin.rx-open { color: var(--fomc-ink2, inherit); }
+.rx-pin.rx-rec, .rx-pin-mark.rx-rec { color: var(--fomc-pos); }
+.rx-pin.rx-pay, .rx-pin-mark.rx-pay { color: var(--fomc-neg); }
+.rx-pin.rx-curve, .rx-pin.rx-open,
+.rx-pin-mark.rx-curve, .rx-pin-mark.rx-open { color: var(--fomc-ink2, inherit); }
 
 /* Conviction: five bars, amber when lit. */
 .rx-meter { display: inline-flex; gap: 2px; align-items: flex-end; }
@@ -783,71 +801,33 @@ hr, [data-testid="stDivider"] { margin: 0.6rem 0 !important; opacity: 0.5; }
 .rx-meter i.on { background: var(--fomc-select); }
 .rx-meter.sm i { width: 3px; height: 7px; }
 
-/* The ticket. */
-.rx-ticket { display: grid; grid-template-columns: minmax(17rem, 0.9fr) 2.2fr;
-             border: 1px solid var(--fomc-rule); border-radius: 6px; margin: 0.9rem 0;
-             background: color-mix(in srgb, currentColor 1.5%, transparent);
-             border-left: 3px solid var(--rx-tone, var(--fomc-rule)); }
-.rx-ticket.rx-rec { --rx-tone: var(--fomc-pos); }
-.rx-ticket.rx-pay { --rx-tone: var(--fomc-neg); }
-.rx-ticket.rx-curve { --rx-tone: var(--fomc-ink2); }
-
-.rx-stub { position: relative; padding: 0.85rem 1.1rem 0.9rem 1rem;
-           border-right: 1px dashed var(--fomc-hair-strong); }
-/* The perforation's two notches, cut out of the ticket's edge. */
-.rx-stub::before, .rx-stub::after { content: ""; position: absolute; right: -7px; width: 13px;
-  height: 13px; border-radius: 50%; background: var(--fomc-bg, transparent);
-  border: 1px solid var(--fomc-rule); }
-.rx-stub::before { top: -7px; }
-.rx-stub::after { bottom: -7px; }
-
-.rx-when { font-family: var(--fomc-num); font-size: 0.78rem; font-weight: 600; margin-top: 0.15rem; }
-.rx-when span { font-family: var(--fomc-sans); font-weight: 400; color: var(--fomc-ink2, inherit); }
-.rx-side { display: inline-block; margin: 0.65rem 0 0.15rem; font-size: 0.66rem; font-weight: 800;
-           letter-spacing: 0.14em; text-transform: uppercase; color: var(--rx-tone, inherit);
-           border: 1px solid currentColor; border-radius: 3px; padding: 0.05rem 0.4rem; }
-h3.rx-title { font-size: 1.02rem !important; line-height: 1.25; margin: 0.25rem 0 0.2rem !important;
-              font-weight: 650; font-stretch: 92%; }
-.rx-expr { font-family: var(--fomc-num); font-size: 0.8rem; color: var(--fomc-ink2, inherit);
-           letter-spacing: -0.02em; }
-
-/* One row per level: the model quotes a level with its contract and price
-   ("+16.5bp Oct step (FFX6 95.955)"), which three narrow columns broke up. */
-.rx-levels { margin: 0.75rem 0 0.35rem; }
-.rx-levels div { display: grid; grid-template-columns: 3.6rem 1fr; gap: 0.5rem; align-items: baseline;
-                 padding: 0.2rem 0; border-bottom: 1px solid var(--fomc-hair); }
-.rx-levels div:last-child { border-bottom: none; }
-.rx-levels dt { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
-                color: var(--fomc-muted, inherit); }
-.rx-levels dd { margin: 0; font-family: var(--fomc-num); font-size: 0.78rem; font-weight: 600;
-                letter-spacing: -0.02em; line-height: 1.35; overflow-wrap: anywhere; }
-
-/* Stop, entry and target on one scale: reward in the trade's tone, risk grey. */
-.rx-scale { position: relative; height: 2.35rem; margin: 0.5rem 0.6rem 0.2rem; }
-.rx-scale::before { content: ""; position: absolute; left: 0; right: 0; top: 0.55rem; height: 1px;
-                    background: var(--fomc-hair-strong); }
-.rx-seg { position: absolute; top: calc(0.55rem - 2px); height: 5px; border-radius: 2px; }
-.rx-seg.reward { background: var(--rx-tone, var(--fomc-ink2)); opacity: 0.85; }
-.rx-seg.risk { background: var(--fomc-muted); opacity: 0.45; }
-.rx-tick { position: absolute; top: 0; transform: translateX(-50%); display: flex; flex-direction: column;
-           align-items: center; font-size: 0.6rem; color: var(--fomc-muted, inherit); line-height: 1.1; }
-.rx-tick::before { content: ""; width: 1px; height: 0.8rem; background: currentColor; margin-bottom: 0.1rem; }
-.rx-tick b { font-family: var(--fomc-num); font-size: 0.7rem; color: var(--fomc-ink, inherit); }
-.rx-tick.entry { color: var(--fomc-select); }
-.rx-tick.entry::before { width: 2px; }
-
-.rx-stats { display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; font-size: 0.7rem;
-            color: var(--fomc-muted, inherit); margin-top: 0.3rem; }
-.rx-stats b { font-family: var(--fomc-num); color: var(--fomc-ink, inherit); font-size: 0.8rem; margin-right: 0.1rem; }
-.rx-conv { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.7rem; font-size: 0.72rem;
+/* A trade on the Trade recs tab: the desk's own card (ui.verdict.card_body,
+   styled as the rail's) beside the case. The container is the card's frame;
+   the trade's tone marks only the thesis rule. */
+[class*="st-key-rx_card_"] { border-color: var(--fomc-rule) !important; border-radius: 6px;
+  background: color-mix(in srgb, currentColor 2.5%, transparent); margin: 0.5rem 0 0.9rem; }
+.rx-solo.rx-rec { --rx-tone: var(--fomc-pos); }
+.rx-solo.rx-pay { --rx-tone: var(--fomc-neg); }
+.rx-solo.rx-curve { --rx-tone: var(--fomc-ink2); }
+.rx-solo { padding: 0.15rem 0 0 0.9rem; border-left: 1px dashed var(--fomc-hair-strong); }
+.rx-head { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem;
+           flex-wrap: wrap; margin-bottom: 0.35rem; }
+.rx-conv { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.72rem;
            color: var(--fomc-ink2, inherit); }
-.rx-size { font-size: 0.74rem; color: var(--fomc-ink2, inherit); margin-top: 0.3rem; line-height: 1.4; }
-.rx-warn { font-size: 0.72rem; color: var(--fomc-crit); margin-top: 0.3rem; }
+.rx-size { font-size: 0.76rem; color: var(--fomc-ink2, inherit); margin: 0.3rem 0 0.7rem;
+           line-height: 1.45; }
+.rx-size .rx-eyebrow { display: inline; margin-right: 0.45rem; }
+/* The strategist's own size against the run's daily limit: the card beside
+   sizes the desk's way, so this warns about the rec's lots, not the card's. */
+.rx-warn { font-size: 0.72rem; color: var(--fomc-crit); margin: -0.4rem 0 0.7rem; }
 
-.rx-case { padding: 0.85rem 1.1rem 0.9rem 1.4rem; min-width: 0; }
+.rx-case { min-width: 0; }
 .rx-thesis { font-size: 0.9rem; line-height: 1.5; font-weight: 450; margin: 0 0 0.75rem;
              padding-left: 0.7rem; border-left: 2px solid var(--rx-tone, var(--fomc-rule)); }
-.rx-cols, .rx-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem 1.6rem; }
+.rx-alt { font-size: 0.76rem; line-height: 1.45; color: var(--fomc-ink2, inherit);
+          margin: -0.35rem 0 0.75rem; padding-left: 0.7rem; }
+.rx-alt .rx-eyebrow { display: inline; margin-right: 0.45rem; }
+.rx-cols, .rx-foot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.4rem 1.6rem; }
 .rx-foot { margin-top: 0.75rem; padding-top: 0.6rem; border-top: 1px solid var(--fomc-hair); }
 .rx-case ul { list-style: none; margin: 0.3rem 0 0; padding: 0; }
 .rx-fund li, .rx-risks li { position: relative; font-size: 0.8rem; line-height: 1.45;
@@ -863,6 +843,37 @@ h3.rx-title { font-size: 1.02rem !important; line-height: 1.25; margin: 0.25rem 
 .rx-wrong p { margin: 0.3rem 0 0; font-size: 0.8rem; line-height: 1.45;
               padding-left: 0.6rem; border-left: 2px solid var(--fomc-crit); }
 
+/* Fair value against entry: the edge is the app's arithmetic, toned by side. */
+.rx-fair { display: flex; flex-wrap: wrap; gap: 0.15rem 0.5rem; align-items: baseline;
+           font-size: 0.74rem; color: var(--fomc-ink2, inherit); margin-top: 0.45rem; line-height: 1.4; }
+.rx-fair b { font-family: var(--fomc-num); font-size: 0.78rem; }
+.rx-fair b.up, .rx-scen td.up { color: var(--fomc-pos); }
+.rx-fair b.dn, .rx-scen td.dn { color: var(--fomc-neg); }
+.rx-book { margin-top: 0.55rem; }
+
+/* Scenarios: the odds the trade is betting across, and the EV drawn from them. */
+.rx-scen { margin-top: 0.75rem; }
+.rx-scen table { width: 100%; border-collapse: collapse; margin-top: 0.3rem; font-size: 0.78rem; }
+.rx-scen th { font-size: 0.6rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+              color: var(--fomc-muted, inherit); text-align: left; padding: 0 0 0.2rem;
+              border-bottom: 1px solid var(--fomc-hair-strong); }
+.rx-scen td { padding: 0.2rem 0; border-bottom: 1px solid var(--fomc-hair); line-height: 1.35; }
+.rx-scen .n { text-align: right; font-family: var(--fomc-num); white-space: nowrap; padding-left: 0.8rem; }
+.rx-scen tr.ev td { border-bottom: none; font-weight: 650; padding-top: 0.3rem; }
+.rx-scen tr.ev.bad td { color: var(--fomc-crit); font-weight: 500; }
+
+/* A reason's source: muted, and amber when nothing better than a blog backs it. */
+.rx-src { font-size: 0.64rem; color: var(--fomc-muted, inherit); text-decoration: none;
+          white-space: nowrap; margin-left: 0.15rem; }
+a.rx-src:hover { text-decoration: underline; }
+.rx-src.other { color: var(--fomc-warn); }
+.rx-sources { list-style: none; margin: 0; padding: 0; font-size: 0.8rem; }
+.rx-sources li { display: grid; grid-template-columns: 4.6rem 1fr auto; gap: 0.6rem; align-items: baseline;
+                 padding: 0.2rem 0; border-bottom: 1px solid var(--fomc-hair); }
+.rx-sources li:last-child { border-bottom: none; }
+.rx-sources .rx-src { margin: 0; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.rx-date { font-family: var(--fomc-num); font-size: 0.72rem; color: var(--fomc-muted, inherit); }
+
 .rx-empty { border: 1px dashed var(--fomc-hair-strong); border-radius: 6px; padding: 0.9rem 1.1rem;
             margin: 0.4rem 0; max-width: 88ch; font-size: 0.84rem; line-height: 1.5; }
 .rx-empty p { margin: 0; }
@@ -871,14 +882,12 @@ h3.rx-title { font-size: 1.02rem !important; line-height: 1.25; margin: 0.25rem 
 .rx-empty-note { font-size: 0.75rem; color: var(--fomc-muted, inherit); }
 
 @media (max-width: 1100px) {
-  .rx-ticket { grid-template-columns: 1fr; }
-  .rx-stub { border-right: none; border-bottom: 1px dashed var(--fomc-hair-strong); }
-  .rx-stub::before, .rx-stub::after { display: none; }
+  .rx-solo { border-left: none; padding-left: 0; }
   .rx-cols, .rx-foot { grid-template-columns: 1fr; }
   .rx-pin-name, .rx-pin-what { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .rx-ticket { animation: fomc-rise 300ms ease-out both; }
+  [class*="st-key-rx_card_"] { animation: fomc-rise 300ms ease-out both; }
 }
 
 

@@ -31,3 +31,6 @@ meetings/.ui_prefs.json
 logs/
 # Agent worktrees: separate checkouts, never content of this one.
 .claude/worktrees/
+
+# The verdict rail's flash cards: a local view, like the run history.
+meetings/_flash_cards.json
