@@ -467,6 +467,8 @@ def test_wb_agent_reports_progress_on_the_caller_thread(monkeypatch):
     from data import wb_agent
 
     monkeypatch.setattr(wb_agent, "_run", _fake_run())
+    # The progress loop is under test, not this machine's CodeBuddy install.
+    monkeypatch.setattr(wb_agent, "available", lambda: (True, ""))
     seen, caller = [], threading.get_ident()
     t0 = time.monotonic()
 
