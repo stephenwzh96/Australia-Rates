@@ -41,7 +41,7 @@ meeting, so a meeting can be bookmarked.
 | RBA tables D1, G3, H1–H3 | credit, inflation expectations, GDP/income, household finances, Westpac-MI sentiment, NAB conditions, approvals | no |
 | RBA Statement on Monetary Policy | the forecast table, every round | no |
 | rba.gov.au Board page and decision statements | the nine members and portraits; every decision with its published, unattributed vote split | no |
-| Own ASX snapshots (`data/snapshots/`) | every daily settlement the app has seen — the contract history ASX does not publish | no |
+| Own ASX snapshots (`data/snapshots/`) | every daily settlement the app has seen — the contract history ASX does not publish. Kept by a thread while the server runs; atomic writes, 30 backups; export and merge on the Data tab | no |
 | Claude Agent SDK / WorkBuddy | consensus, speech roundup, street calls, trade recs (billed, on a button) | sign-in |
 
 A failed HTTP call never blocks the Verdict. With both sources dead and no

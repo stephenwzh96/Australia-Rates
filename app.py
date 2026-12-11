@@ -20,6 +20,7 @@ from core import clock, rba_calendar
 from state import store
 from ui import components as C
 from ui import board, sidebar, verdict
+from ui import sources as src
 from ui.context import Ctx, Market
 from ui.tabs import (analysis, calls, curve, data, growth, inflation, labour, macro, path,
                      recs, releases, sizing, smp, votes)
@@ -56,6 +57,7 @@ DEFAULT_SECTION = "Curve"
 
 
 def main() -> None:
+    src.settlement_keeper()          # keeps ASX settlements while the server runs
     today = clock.today()
     saved = store.load_calendar()
     meetings = ([rba_calendar.meeting_from_dict(m) for m in saved] if saved

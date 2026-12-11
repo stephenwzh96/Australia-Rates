@@ -192,11 +192,57 @@ def _board(ctx: Ctx) -> None:
     C.data_source_header("Decision statements (rba.gov.au)", bool(votes),
                          f"{len(votes)} decisions since Mar 2025, {len(shown)} with a published "
                          f"vote · latest {votes[-1].when:%d %b %Y}" if votes else "unavailable", P)
+    missed_all = {}
     for kind, label in (("ib", "IB"), ("ir", "IR")):
         first, days = src.settlement_coverage(kind)
-        C.data_source_header(f"ASX {label} settlements kept", days > 0,
-                             f"{days} day{'' if days == 1 else 's'} since {first:%d %b %Y}"
-                             if first else "none yet — filed each day the app is opened", P)
+        missed = missed_all[kind] = src.settlement_missed(kind, ctx.today)
+        C.data_source_header(
+            f"ASX {label} settlements kept", days > 0,
+            (f"{days} day{'' if days == 1 else 's'} since {first:%d %b %Y}"
+             + (f" · {len(missed)} trading day{'' if len(missed) == 1 else 's'} missed"
+                if missed else " · none missed"))
+            if first else "none yet — kept while the app runs", P)
+    _settlement_store(ctx, missed_all)
+
+
+def _settlement_store(ctx: Ctx, missed: dict[str, list]) -> None:
+    """Carry the kept settlements between machines. They are the one history
+    the app builds itself (ASX publishes none), so it must not live on one PC
+    alone: export them, and merge an export back in anywhere the app runs."""
+    import json
+
+    from data import asx_snapshots
+
+    gaps = sorted({d for days in missed.values() for d in days})
+    with st.expander("Move or restore the kept ASX settlements"):
+        C.note("The app keeps each day's IB and IR settlement while it runs; ASX publishes "
+               "only the latest, so a day the app was not running is missed. Export the "
+               "history to keep a copy off this machine, and merge an export into the app "
+               "wherever it runs: a price already kept is never changed."
+               + (f" Missed so far: {len(gaps)} trading days, the latest "
+                  f"{', '.join(f'{d:%d %b}' for d in gaps[-3:])}; a broker's daily closes can "
+                  "fill them later." if gaps else ""))
+        c1, c2 = st.columns(2)
+        with c1:
+            st.download_button(
+                "Export settlements (JSON)",
+                json.dumps(asx_snapshots.export_all(), sort_keys=True),
+                file_name=f"asx-settlements-{ctx.today:%Y-%m-%d}.json",
+                mime="application/json", key="asx_export")
+        with c2:
+            up = st.file_uploader("Merge an export", type="json", key="asx_import")
+        if up is not None and st.session_state.get("asx_import_done") != up.file_id:
+            try:
+                added = asx_snapshots.import_all(json.loads(up.getvalue().decode("utf-8")))
+            except (UnicodeDecodeError, ValueError):
+                added = None
+            st.session_state["asx_import_done"] = up.file_id
+            if added is None:
+                st.error("That file is not an export of the kept settlements.")
+            else:
+                st.success("Merged: " + ", ".join(f"{n} {k.upper()} prices added"
+                                                    for k, n in added.items())
+                           if added else "Nothing to merge in that file.")
 
 
 def _calendar(ctx: Ctx) -> None:

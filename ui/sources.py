@@ -1034,6 +1034,50 @@ def settlement_coverage(kind: str) -> tuple[date | None, int]:
     return asx_snapshots.coverage(kind)
 
 
+def settlement_missed(kind: str, today: date) -> list[date]:
+    """Trading days since the first kept one with no settlement kept, through
+    the last day whose settlement should be out (today's may not be yet)."""
+    from core.holidays import is_business_day
+    from data import asx_snapshots
+    last = today - timedelta(days=1)
+    while not is_business_day(last):
+        last -= timedelta(days=1)
+    return [d for d in asx_snapshots.missing_days(kind, last)]
+
+
+#: How often the server re-reads both strips while it runs, page open or not.
+#: ASX posts one settlement a day, so a read only has to land once between
+#: one posting and the next; half-hourly is a few tiny requests a day.
+KEEP_EVERY_S = 30 * 60
+
+
+def _keep_loop(every: float = KEEP_EVERY_S) -> None:
+    import time
+    while True:
+        for kind in ("ib", "ir"):
+            try:
+                asx.fetch_strip_cached(kind)       # files any new settlement
+            except Exception:                      # never let the keeper die
+                pass
+        time.sleep(every)
+
+
+@st.cache_resource(show_spinner=False)
+def settlement_keeper():
+    """Start, once per server process, the thread that keeps each day's ASX
+    settlements while the app is up -- so a day is kept whenever the server
+    runs, not only when a page is open on it. Ingestion stays inside the app:
+    no OS scheduler, no separate script. Off under tests (`PYTEST_CURRENT_TEST`)
+    and with `RBA_NO_KEEPER` set."""
+    import os
+    import threading
+    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("RBA_NO_KEEPER"):
+        return None
+    t = threading.Thread(target=_keep_loop, name="asx-settlement-keeper", daemon=True)
+    t.start()
+    return t
+
+
 def settlement_quotes(kind: str, until: date | None = None) -> dict[date, list]:
     """Every kept settlement day as that day's strip of quotes, for the
     meeting-spread history (not cached, as `contract_settlements`)."""

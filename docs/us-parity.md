@@ -328,8 +328,14 @@ Australian instruments, and what the pass found in the Australian data.
 ### Waiting on data, not code
 
 - Spread history, z-scores and decision-day reactions need ten kept ASX
-  settlement days; four were kept by 11 Dec 2026, one for each day the app
-  was opened. ASX publishes no contract history.
+  settlement days; five were kept by 11 Dec 2026, and 45 trading days since
+  2 Oct were missed because the app was not running. ASX publishes no
+  contract history, so ingestion now lives in the app itself: a keeper
+  thread files each day's settlement whenever the server runs (no OS
+  scheduler), the store writes atomically and keeps 30 backups, the Data tab
+  exports the history and merges an export back in on any machine, and
+  `asx_snapshots.backfill` takes a broker's daily closes (IBKR, later) for the
+  missed days without touching a kept settlement.
 - Per-contract volatility in the recs brief uses a contract's own kept
   settlements from ten on; until then the 3-month BBSW proxy, named as such.
 - "What to watch" rows carry no actuals: the Australian calendar events hold

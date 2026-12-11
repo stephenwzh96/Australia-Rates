@@ -431,8 +431,8 @@ def _contract_history(ctx: Ctx) -> None:
         C.note(f"Accruing: {days} settlement day{'' if days == 1 else 's'} kept"
                + (f" since {first:%d %b %Y}" if first else "")
                + f", {len(hist)} for {q.code}. ASX publishes no contract history, so each "
-                 "day the app is opened files that day's settlements; the chart draws from "
-                 "the second day.")
+                 "day the app runs it keeps that day's settlements (Data tab: export, merge); "
+                 "the chart draws from the second day.")
         return
     moves = None
     if mode == "Move bp" and q.kind == "ib":
