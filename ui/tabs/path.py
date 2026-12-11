@@ -31,6 +31,20 @@ def _sweeps(points, size, side, q, target, stop, vol, days, partial, share):
     return stops, targets
 
 
+def _state_checkbox(ctx: Ctx, pth: dict, field: str, label: str,
+                    default: bool = False, **kw) -> bool:
+    """A checkbox bound to `pth[field]`, seeded once and then keyed.
+
+    Seeding it through `value=` from the very state it writes made Streamlit
+    treat the box as a new widget whenever that state flipped, so the next
+    click after any change was swallowed: every second click did nothing."""
+    key = f"path_{field}_{ctx.key}"
+    if key not in st.session_state:
+        st.session_state[key] = bool(pth.get(field, default))
+    pth[field] = st.checkbox(label, key=key, on_change=mark_dirty, **kw)
+    return pth[field]
+
+
 def render(ctx: Ctx) -> None:
     S, M = ctx.S, ctx.M
     pth = S.setdefault("path", {})
@@ -38,13 +52,22 @@ def render(ctx: Ctx) -> None:
         st.info("Price the trade first.")
         return
     C.section("Path risk", "levels are the quoted bp priced, not the collapsed payoff")
+    if M.event.is_hold and not M.multi_move:
+        ing = {"back": "backing", "fade": "fading"}
+        C.note(f"Levels are the bp of {M.move_direction} priced, the quote you watch. "
+               f"{ing[M.trade_side].title()} the hold is {ing[M.level_side]} the "
+               f"{M.move_direction}, so it gains as they "
+               f"{'fall toward 0' if M.level_side == 'fade' else 'rise toward the full move'}; "
+               f"each probability beside a level is {M.prob_label}.")
     if M.multi_move:
         C.note(f"Levels run 0 to {M.level_size:g}bp ({M.moves.n} × {M.moves.size:g}bp). A "
                f"'move' is any one meeting moving, {M.level_q:.0%} on your view of "
                f"{M.moves.moves_you:g}; the two-point terminal is exact in expectation but "
                "overstates how often the level ends at an extreme.")
     if M.ladder:
-        st.altair_chart(charts.mtm_ladder(M.ladder, ctx.P), width="stretch", theme=None)
+        st.altair_chart(charts.mtm_ladder(M.ladder, ctx.P,
+                                          label="implied" if M.multi_move else M.prob_label),
+                        width="stretch", theme=None)
 
     _level_inputs(ctx, pth)
     M = ctx.rebuild()
@@ -60,7 +83,7 @@ def _level_inputs(ctx: Ctx, pth: dict) -> None:
         "", "Target and stop are reassess levels you choose inside the market bounds; "
         "the partial target banks a share on the way; the hard floor is a discipline line, "
         "not a simulation barrier.", "", "exits"))
-    default_target, default_stop = pathmod.reassess_defaults(M.level_points, M.level_size, M.trade_side)
+    default_target, default_stop = pathmod.reassess_defaults(M.level_points, M.level_size, M.level_side)
     x1, x2, x3, x4 = st.columns(4)
     with x1:
         pth["target_level"] = st.number_input(
@@ -73,7 +96,8 @@ def _level_inputs(ctx: Ctx, pth: dict) -> None:
             "Stop — thesis (bp)",
             value=float(pth["stop_level"] if pth.get("stop_level") is not None else default_stop),
             step=0.5, format="%.2f", on_change=mark_dirty,
-            help="The thesis-broken level the Monte Carlo treats as the stop.")
+            help="The thesis-broken level the Monte Carlo treats as the stop, unless it is "
+                 "marked review only below.")
     pt_key = f"pt_partial_{S.get('meeting')}"
     with x3:
         pth["partial_target_level"] = st.number_input(
@@ -86,14 +110,23 @@ def _level_inputs(ctx: Ctx, pth: dict) -> None:
             "Partial share", value=float(pth.get("partial_share", 0.5)), min_value=0.0,
             max_value=1.0, step=0.1, format="%.2f", on_change=mark_dirty,
             help="Fraction of the position banked at the partial target.")
-    y1, y2, y3 = st.columns(4)[:3]
+    # Each control sits under the one it qualifies: review-only under the stop,
+    # the clear button under the partial target. Bottom-aligned, so the
+    # unlabelled checkbox and button sit level with the boxes beside them.
+    y1, y2, y3, y4 = st.columns(4, vertical_alignment="bottom")
     with y1:
         pth["hard_stop_level"] = st.number_input(
             "Hard floor (bp)",
             value=float(pth["hard_stop_level"]) if pth.get("hard_stop_level") is not None else None,
             step=0.5, format="%.2f", placeholder="optional", on_change=mark_dirty,
             help="A non-negotiable risk floor beyond the thesis stop.")
-    with y2:
+    with y2, st.container(key="path_review_stop"):
+        _state_checkbox(
+            ctx, pth, "stop_review_only", "Stop is review only",
+            help="Re-read the thesis at the stop instead of exiting there. The simulation and "
+                 "the EV figures then assume no stop is executed: they put it at the market "
+                 "bound and score the target alone.")
+    with y4:
         cp = pth.get("current_price")
         pth["current_price"] = st.number_input(
             "Contract price now", value=float(cp) if cp is not None else None, step=0.005,
@@ -101,7 +134,7 @@ def _level_inputs(ctx: Ctx, pth: dict) -> None:
             help="Prices every exit: 1bp of rate is 0.01 of price on both IB and IR. Blank "
                  "hides the price column.")
     with y3:
-        st.markdown('<div style="height:1.75rem"></div>', unsafe_allow_html=True)
+        # Last, because it reruns: the price above must be read first.
         if st.button("Clear partial target", width="stretch", key=pt_key + "_clear",
                      disabled=pth.get("partial_target_level") is None):
             st.session_state.pop(pt_key, None)
@@ -116,7 +149,7 @@ def _exit_table(ctx: Ctx) -> None:
         return
     has_price = any(x.price is not None for x in M.exit_levels)
     has_pnl = any(x.pnl is not None for x in M.exit_levels)
-    headers = ["Exit", "Moves" if M.multi_move else "Implied", "Priced"]
+    headers = ["Exit", "Moves" if M.multi_move else M.prob_label, "Priced"]
     headers += ["Price"] if has_price else []
     headers += ["P&L"] + (["P&L (A$)"] if has_pnl else [])
     pnl_col = headers.index("P&L")
@@ -198,13 +231,17 @@ def _decomposition(ctx: Ctx, pth: dict) -> None:
                   pnl_colour(stp.ev_without_stop, P)),
             C.Fig("Cost of the exits", f"{stp.cost_of_stop:+.2f}bp",
                   f"{stp.cost_as_share_of_edge:.0%} of edge"),
-            C.Fig("Stop's own effect", f"{stp.stop_effect:+.2f}bp"),
+            C.Fig("Stop's own effect", f"{stp.stop_effect:+.2f}bp",
+                  f"at the {stp.stop_level:g}bp bound" if M.stop_review_only else ""),
             C.Fig("Target's own effect", f"{stp.target_effect:+.2f}bp"),
         ])
+        if M.stop_review_only:
+            C.note(f"The stop is review only, so nothing here exits at it: the paths are scored "
+                   f"with the stop at the {stp.stop_level:g}bp market bound and the target alone.")
         if not stp.counts_consistent:
             msg = (f"Counts sum to {stp.counts_total:g}, not {stp.trials:g}. "
                    if not stp.counts_sum_correctly else "")
-            st.warning(msg + f"They imply P(move) = {stp.implied_p_move:.1%}, not the "
+            st.warning(msg + f"They imply P({M.move_direction}) = {stp.implied_p_move:.1%}, not the "
                        f"{M.level_q:.1%} these levels are scored against. Flagged, not rescaled.")
 
 
@@ -225,8 +262,8 @@ def _monte_carlo(ctx: Ctx, pth: dict) -> None:
             "Vol override (bp/day)", value=float(raw) if raw is not None else None,
             min_value=0.0, step=0.1, format="%.2f", placeholder="use historical",
             on_change=mark_dirty, help="Replaces the whole per-day schedule with one flat number.")
-        pth["vol_uncertainty"] = st.checkbox(
-            "Add vol uncertainty", value=bool(pth.get("vol_uncertainty")), on_change=mark_dirty,
+        _state_checkbox(
+            ctx, pth, "vol_uncertainty", "Add vol uncertainty",
             help="Each path draws its own volatility from the estimate's sampling distribution.")
     M = ctx.rebuild()
     with v1:
@@ -258,8 +295,9 @@ def _monte_carlo(ctx: Ctx, pth: dict) -> None:
         sched_note = f" · {loud} of {len(sched)} days carry a release ({flat:.2f}bp/day flat-equivalent)"
     scale = (f" · scale-out {mc.partial_share:.0%} at {mc.partial_target_level:g}bp"
              if mc.partial_target_level is not None else "")
+    stop_word = "bound" if M.stop_review_only else "stop"
     st.caption(f"{mc.trading_days} trading days · {mc.mc_trials:,} paths · target first "
-               f"{mc.p_target_first:.0%}, stop first {mc.p_stop_first:.0%}, rides out "
+               f"{mc.p_target_first:.0%}, {stop_word} first {mc.p_stop_first:.0%}, rides out "
                f"{mc.p_rode_out:.0%}{scale}{sched_note}")
 
     with C.bar("tier_checks"):
@@ -270,10 +308,9 @@ def _monte_carlo(ctx: Ctx, pth: dict) -> None:
                                                                 "decisions"),
                                                   (2, False, "Monthly CPI, WPI, National "
                                                              "Accounts, minutes"))):
-            pth[f"mark_tier{tier}"] = cols[i + 1].checkbox(
-                f"Tier {tier}", value=bool(pth.get(f"mark_tier{tier}", default)),
-                on_change=mark_dirty, help=tip)
-            tiers[tier] = pth[f"mark_tier{tier}"]
+            with cols[i + 1]:
+                tiers[tier] = _state_checkbox(ctx, pth, f"mark_tier{tier}", f"Tier {tier}",
+                                              default=default, help=tip)
     selected = {t for t, on in tiers.items() if on}
     index = {d: i for i, d in enumerate(mc.days)}
     release_days: dict[int, list[str]] = {}
@@ -281,24 +318,31 @@ def _monte_carlo(ctx: Ctx, pth: dict) -> None:
         i = index.get(e.when)
         if i is not None and e.release and e.weight in selected and e.release not in release_days.get(i, []):
             release_days.setdefault(i, []).append(e.release)
-    st.altair_chart(charts.mc_fan_chart(mc, M.level_points, M.level_size, M.trade_side, P,
+    st.altair_chart(charts.mc_fan_chart(mc, M.level_points, M.level_size, M.level_side, P,
                                         height=420, release_days=release_days or None,
-                                        family_colour=RELEASE_FAMILY_COLOUR),
+                                        family_colour=RELEASE_FAMILY_COLOUR,
+                                        review_level=(pth["stop_level"] if M.stop_review_only
+                                                      else None)),
                     width="stretch", theme=None)
     if release_days:
         shown = {n for names in release_days.values() for n in names}
         C.legend([(FAMILY_NAME[f], FAMILY_SOLID[f]) for f in RELEASE_FAMILIES
                   if any(RELEASE_FAMILY.get(n) == f for n in shown)])
 
-    stops, targets = _sweeps(M.level_points, M.level_size, M.trade_side, M.level_q,
-                             pth["target_level"], pth["stop_level"], mc.vol, mc.trading_days,
+    # The stop the simulation ran with: the market bound when it is review only.
+    sim_stop = M.simulated_stop if M.simulated_stop is not None else pth["stop_level"]
+    stops, targets = _sweeps(M.level_points, M.level_size, M.level_side, M.level_q,
+                             pth["target_level"], sim_stop, mc.vol, mc.trading_days,
                              pth.get("partial_target_level"), float(pth.get("partial_share", 0.5)))
     s1, s2 = st.columns(2, gap="medium")
     with s1:
-        st.altair_chart(charts.mc_sensitivity(stops, pth["stop_level"], "stop level (bp)", P),
+        st.altair_chart(charts.mc_sensitivity(stops, sim_stop, "stop level (bp)", P),
                         width="stretch", theme=None)
         C.note(f"EV as the stop moves, target fixed; averaged over "
-               f"{montecarlo.DEFAULT_SWEEP_SEEDS} batches.")
+               f"{montecarlo.DEFAULT_SWEEP_SEEDS} batches."
+               + (f" The stop is review only, so the marker is the {sim_stop:g}bp bound; the "
+                  "curve is what executing a stop at each level would cost."
+                  if M.stop_review_only else ""))
     with s2:
         st.altair_chart(charts.mc_sensitivity(targets, pth["target_level"], "target level (bp)", P),
                         width="stretch", theme=None)

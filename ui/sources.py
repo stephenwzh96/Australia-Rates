@@ -15,7 +15,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from core import clock, contracts, econ_calendar, release_prep, release_research
+from core import clock, contracts, econ_calendar, pricing, release_prep, release_research
 from core import employment as empmod
 from core import publication as pub
 from core import inflation as infl
@@ -878,10 +878,13 @@ def fetch_release_research(release: str, when: date, series: tuple[str, ...],
 
 
 def playbook_market_level(ctx) -> float | None:
-    """The strip's priced level for this meeting in bp, or None when it is not a
-    clean read: the step the Curve tab shows, measured from the same spot
-    (a typed override included), or the cumulative move through the meeting
-    when the sized contract carries several."""
+    """The strip's priced level for this meeting, in bp TOWARD the trade's move
+    -- the units of points priced -- or None when it is not a clean read or the
+    strip prices the other move. The step the Curve tab shows, measured from
+    the same spot (a typed override included), or the cumulative move through
+    the meeting when the sized contract carries several. The step itself is
+    signed (+ hike, - cut); handing it over raw anchored a cut's card at a
+    negative level."""
     try:
         sp, M = ctx.path, ctx.M
         if sp is None or not sp.ok:
@@ -889,7 +892,9 @@ def playbook_market_level(ctx) -> float | None:
         step = sp.step_for(M.meeting.key)
         if step is None or not step.reliable:
             return None
-        return float(step.cum_bp if M.multi_move else step.step_bp)
+        signed = float(step.cum_bp if M.multi_move else step.step_bp)
+        toward = signed * pricing.MOVE_SIGN[M.move_direction]
+        return toward if toward >= 0 else None
     except Exception:                                           # noqa: BLE001
         return None
 
@@ -907,7 +912,10 @@ def playbook_anchor_price(ctx, market_level_bp: float | None = None) -> float | 
             return None
         strip = playbook_market_level(ctx)
         if market_level_bp is not None and strip is not None:
-            return price + (strip - market_level_bp) / 100.0
+            # Both in bp toward the move: more hike priced is a lower price,
+            # more cut priced a higher one.
+            sign = pricing.MOVE_SIGN[ctx.M.move_direction]
+            return price + sign * (strip - market_level_bp) / 100.0
         return price
     except Exception:                                           # noqa: BLE001
         return None

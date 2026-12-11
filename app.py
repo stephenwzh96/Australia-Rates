@@ -25,7 +25,10 @@ from ui.tabs import (analysis, calls, curve, data, growth, inflation, labour, ma
                      recs, releases, sizing, smp, votes)
 from ui.theme import active as active_palette
 
-st.set_page_config(page_title="RBA event pricing", page_icon="◷", layout="wide")
+# The sidebar holds the meeting, the as-of and the trade, so it opens shown on
+# every load; "auto" collapsed it whenever the window was narrow.
+st.set_page_config(page_title="RBA event pricing", page_icon="◷", layout="wide",
+                   initial_sidebar_state="expanded")
 C.inject_css(active_palette())
 
 SECTIONS = {

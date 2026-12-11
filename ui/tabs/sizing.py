@@ -24,13 +24,20 @@ def render(ctx: Ctx) -> None:
         C.note(f"In moves mode q is the chance the position wins at all: "
                f"{M.moves.moves_you:g} moves against {M.moves.moves_priced:.2f} priced clears "
                f"breakeven {M.moves.p_win:.1%} of the time.")
+    elif M.event.is_hold:
+        C.note(f"q is {M.prob_label}: the hold priced at {s.implied:.0%} against a "
+               f"{M.move_size:g}bp {M.move_direction}. Every row is the mirrored "
+               f"{M.move_direction} trade at 1 − q.")
+    # What q is a probability OF: the hold, the hike, or (counting moves) a win.
+    of = ("chance the position wins" if M.moves is not None
+          else f"your probability of {'a hold' if M.event.is_hold else 'the ' + M.direction}")
     chart_col, table_col = st.columns([1.6, 1], gap="medium")
     with chart_col:
-        st.altair_chart(charts.ev_curve(M.points, M.size, s.q, M.side, P),
+        st.altair_chart(charts.ev_curve(M.points, M.size, s.q, M.side, P, x_title=of),
                         width="stretch", theme=None)
     with table_col:
         mine = [abs(r.q - s.q) < 1e-9 for r in M.sensitivity]
-        C.table(["Your q", "EV (bp)", ""],
+        C.table([f"Your {'q' if M.moves is not None else M.prob_label}", "EV (bp)", ""],
                 [[f"{r.q:.0%}", f"{r.ev:+.2f}",
                   "breakeven" if r.is_breakeven else ("yours" if m else "")]
                  for r, m in zip(M.sensitivity, mine)],
@@ -63,7 +70,7 @@ def render(ctx: Ctx) -> None:
     sel = lad.selected
     if sel and not sel.within_daily_limit:
         fits = lad.largest_within_limit
-        st.error(f"**{sel.label} Kelly breaches the daily limit.** It risks A${sel.max_loss:,.0f} "
+        st.error(f"**{sel.label} Kelly breaches the daily limit.** It risks A${sel.at_risk:,.0f} "
                  f"against A${M.daily_limit:,.0f} ({sel.contracts:,} lots vs a "
                  f"{lad.daily_cap_contracts:,}-lot ceiling)."
                  + (f" Largest rung that fits: **{fits.label}**." if fits else ""))

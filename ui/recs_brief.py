@@ -73,10 +73,15 @@ def _desk(ctx) -> list[str]:
            f"Blackout {opens:%d %b}–{closes:%d %b}{' — in blackout now' if M.in_blackout else ''}."]
     if M.priced and M.summary is not None:
         s = M.summary
+        of = "" if M.multi_move else f" {M.prob_label}"
+        held = (f" (backing the hold is fading the {M.move_direction})"
+                if M.event.is_hold and M.trade_side == "back" else
+                f" (fading the hold is backing the {M.move_direction})"
+                if M.event.is_hold else "")
         out.append(f"The desk's current position (challenge it if the evidence disagrees): "
-                   f"{M.trade_side} a {M.move_size:g}bp {M.direction} priced at "
-                   f"{M.move_points:g}bp on {M.contract_label}; market-implied {s.implied:.0%}, "
-                   f"desk q {s.q:.1%}, EV {s.ev:+.2f}bp.")
+                   f"{M.leg} -- {M.trade_words}{held}, {M.move_points:g}bp of "
+                   f"{M.move_direction} priced on {M.contract_label}; market-implied{of} "
+                   f"{s.implied:.0%}, desk{of or ' q'} {s.q:.1%}, EV {s.ev:+.2f}bp.")
         rung = M.sizing_ladder.selected if M.sizing_ladder and M.sizing_ladder.ok else None
         if rung:
             out.append(f"Desk sizing: {rung.label} Kelly = {rung.contracts} lots, "
@@ -167,11 +172,12 @@ def _calendar(ctx, spans: list[trade_recs.Horizon]) -> list[str]:
 def _board(ctx) -> list[str]:
     M = ctx.M
     a, d = M.arithmetic, M.decomposition
-    out = [f"Monetary Policy Board: {a.total_voters} members, all vote; a {M.direction} needs "
+    out = [f"Monetary Policy Board: {a.total_voters} members, all vote; a {M.move_direction} needs "
            f"{a.votes_needed}; {a.mover_count} move candidates. Blocs: "
            + "; ".join(f"{b.bloc} {b.count} (mean hawk score {b.mean_score:.1f})" for b in a.blocs),
-           f"Desk read: P(bloc votes for the move) {d.p_bloc:.0%} × P(centre joins) "
-           f"{d.p_centre:.0%} = {d.q:.1%}.",
+           f"Desk read: P(bloc votes for the {M.move_direction}) {d.p_bloc:.0%} × "
+           f"P(centre joins) {d.p_centre:.0%} = {d.q:.1%}"
+           + (f", so P(hold) {1 - d.q:.1%}." if M.event.is_hold else "."),
            "Roster (hawk-dove score 0 dove – 5 hawk; M = move candidate; the RBA never "
            "attributes a vote, so this is the desk's read):"]
     for v in sorted(M.roster, key=lambda v: -v.score):

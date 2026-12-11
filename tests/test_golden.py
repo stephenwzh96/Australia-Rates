@@ -566,3 +566,40 @@ def test_stop_analysis_stays_quiet_until_counts_are_entered():
     st["path"]["move_gapped_through"] = 10.0
     m2 = model.build(st, as_of=date(2026, 8, 14))
     assert m2.stop is not None
+
+
+@pytest.mark.parametrize(
+    "label, level, price",
+    [
+        ("Target -- market bound", 25.0, 95.8658),
+        ("Target -- reassess", 14.0, 95.9758),
+        ("Entry", 8.08, 96.035),
+        ("Stop -- reassess", 4.0, 96.0758),
+        ("Stop -- market bound", 0.0, 96.1158),
+    ],
+)
+def test_paying_a_hike_prices_its_target_below_entry(label, level, price):
+    """8.08bp of hike paid at 96.035. More hike priced is a higher cash rate
+    and a LOWER IB price, so the take-profit sits under entry."""
+    from core import path
+    rows = {x.label: x for x in path.exit_map(
+        8.08, 25.0, "back", "hike", reassess_target=14.0, reassess_stop=4.0,
+        current_price=96.035)}
+    assert rows[label].level == pytest.approx(level)
+    assert rows[label].price == pytest.approx(price, abs=1e-4)
+
+
+@pytest.mark.parametrize("move", ["hike", "cut"])
+@pytest.mark.parametrize("side", ["fade", "back"])
+def test_every_leg_profits_when_its_target_price_is_reached(move, side):
+    """Receive is long the contract, pay is short it. Whatever the move and
+    side, the target's price is where that position makes money and the
+    stop's is where it loses."""
+    from core import path
+    rows = {x.label: x for x in path.exit_map(10.0, 25.0, side, move, current_price=96.0)}
+    target = rows["Target -- reassess"].price - 96.0
+    stop = rows["Stop -- reassess"].price - 96.0
+    long_contract = pricing.leg(side, move) == "receive"
+    assert (target > 0) == long_contract
+    assert (stop < 0) == long_contract
+    assert rows["Target -- reassess"].mtm > 0 > rows["Stop -- reassess"].mtm

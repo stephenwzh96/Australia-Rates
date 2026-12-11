@@ -149,8 +149,13 @@ def exit_map(
     capture: float = 1.0,
     hard_stop: float | None = None,
     partial_target: float | None = None,
+    stop_review_only: bool = False,
 ) -> list[ExitLevel]:
     """The four exits plus entry, best outcome first.
+
+    `direction` is the MOVE the levels are quoted in (a hold passes the move
+    it is held against). `stop_review_only` relabels the reassess stop: a
+    level to re-read the thesis at, not an order.
 
     `current_price` is the contract's price NOW, at `points` priced, so every
     other level prices off the mark you can actually see on the screen.
@@ -222,7 +227,7 @@ def exit_map(
         rows.append(pt)
     rows += [
         row("entry", False, "Entry", points),
-        row("stop", False, "Stop -- reassess", rs),
+        row("stop", False, "Stop -- review only" if stop_review_only else "Stop -- reassess", rs),
     ]
     if hard_stop is not None:
         hf = row("stop", False, "Stop -- hard floor", hard_stop)

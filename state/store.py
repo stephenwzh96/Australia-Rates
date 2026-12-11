@@ -16,6 +16,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from core.pricing import Event
+
 ROOT = Path(__file__).resolve().parents[1]
 MEETINGS_DIR = ROOT / "meetings"
 RUNS_DIR = ROOT / "runs"
@@ -184,18 +186,22 @@ def describe_trade(key: str) -> dict[str, Any] | None:
         return None
     trade = data.get("trade") or {}
     size, points = trade.get("size"), trade.get("points")
-    side, direction = trade.get("side", "fade"), trade.get("direction", "hike")
-    leg = (f"{side} {size:g}bp {direction}"
+    event = Event.of(trade.get("direction"), trade.get("against"))
+    side = trade.get("side", "fade")
+    leg = (f"{side} {event.describe(size)}"
            if isinstance(size, (int, float)) and size else str(side))
     leg += " · unpriced" if points is None else f" · {points:g}bp priced"
+    # Stored as P(move) for every event; a hold reads as its complement.
     prob = data.get("probability") or {}
     q = None
+    name = event.prob_label if event.is_hold else "q"
     if points is not None:
         if prob.get("mode") == "manual" and prob.get("override_q") is not None:
-            q = f"q {prob['override_q']:.1%}"
+            q = f"{name} {event.prob(prob['override_q']):.1%}"
         elif prob.get("p_bloc") is not None and prob.get("p_centre") is not None:
-            q = (f"q {prob['p_bloc'] * prob['p_centre']:.1%} "
-                 f"({prob['p_bloc']:.0%} × {prob['p_centre']:.0%})")
+            parts = f"{prob['p_bloc']:.0%} × {prob['p_centre']:.0%}"
+            q = (f"{name} {event.prob(prob['p_bloc'] * prob['p_centre']):.1%} "
+                 f"({'1 − ' if event.is_hold else ''}{parts})")
     contract = (data.get("sizing") or {}).get("contract")
     instrument = code = None
     if contract:

@@ -72,7 +72,7 @@ def bill_grid(ctx: Ctx) -> None:
         C.note("No IR contract is still to fix.")
         return
 
-    direction = str(ctx.trade.get("direction") or "hike")
+    direction = ctx.M.move_direction          # a hold's grid is its move's
     basis_default, basis_why = _basis_default(cv, ctx.market.spot.get("spot_basis_bp"))
     with C.bar("ir_scenarios"):
         c1, c2, c3, c4, _ = st.columns([0.8, 0.85, 0.9, 1.15, 1.3], vertical_alignment="bottom")

@@ -7,11 +7,8 @@ Verdict -- so every meeting produces the artifact you already work from.
 from __future__ import annotations
 
 
-from core import contracts, sizing
+from core import clock, contracts, pricing, sizing
 from core.model import Model
-from core import clock
-
-MOVE = {"hike": "hike", "cut": "cut"}
 
 
 def _bp(x: float | None, places: int = 2) -> str:
@@ -40,15 +37,30 @@ def render(m: Model) -> str:
                 f"No points priced recorded for the {m.meeting.label} meeting.\n")
 
     s = m.summary
-    move = MOVE.get(m.direction, m.direction)
-    verb = "fade" if m.side == "fade" else "back"
+    ev = m.event
+    move = m.move_direction
+    verb = m.trade_side
+    hold = ev.is_hold and not m.multi_move
+    # Every probability below is of the event: P(hold) for a hold. A count of
+    # moves prices an equivalent binary, whose q is the chance it wins at all.
+    q_name = "q" if m.multi_move else m.prob_label
+    if m.multi_move:
+        what = (f"You {verb} {'a hold against ' if ev.is_hold else ''}{m.moves.n} meetings of "
+                f"{m.move_size:g}bp {move}s, {m.move_points:g}bp priced. The arithmetic below "
+                f"is the equivalent binary bet: {m.points:.2f}bp on {m.size:.2f}bp.")
+    elif hold:
+        what = (f"You {verb} a hold against a {m.size:g}bp {move}, priced at "
+                f"{m.market_points:g}bp of {move} -- {_pct(s.implied)} hold.")
+    else:
+        what = f"You {verb} a {m.size:g}bp {move} priced at {m.points:g} points."
+    # Receive or pay from the one rule (`pricing.leg`): fading a CUT pays, which
+    # the old side-only headline called a receive.
     L = [
-        f"# Framework: Assessing an Event-Priced {'Receive' if m.side == 'fade' else 'Pay'} Trade",
+        f"# Framework: Assessing an Event-Priced {m.leg.title()} Trade",
         "",
         f"{m.label} RBA Monetary Policy Board, {m.meeting.label}. Prepared {m.as_of:%d %b %Y}"
         f" ({m.days_to_meeting} days to the decision).",
-        f"Instrument: **{m.instrument or 'unspecified'}**. "
-        f"You {verb} a {m.size:g}bp {move} priced at {m.points:g} points.",
+        f"Instrument: **{m.instrument or 'unspecified'}**. {what}",
         "",
     ]
 
@@ -59,12 +71,41 @@ def render(m: Model) -> str:
         "---", "",
         "## Step 1 -- Convert points priced to implied probability", "",
         "```",
-        "Implied probability  =  Points priced  /  Size of the move",
-        f"                     =  {m.points:g}  /  {m.size:g}",
-        f"                     =  {_pct(s.implied)}",
-        "```", "",
-        f"Check it the other way: {_pct(s.implied)} x {m.size:g} = {s.implied * m.size:.2f}bp. "
-        f"Market is at {m.points:g}bp.", "",
+    ]
+    if hold:
+        L += [
+            f"Hold priced      =  Size  -  {move.title()} priced  =  {m.size:g} - "
+            f"{m.market_points:g}  =  {m.points:g}",
+            f"Implied P(hold)  =  Hold priced  /  Size  =  {m.points:g}  /  {m.size:g}  "
+            f"=  {_pct(s.implied)}",
+            "```", "",
+            f"A hold is priced against the {move}: the strip's {m.market_points:g}bp of {move} "
+            f"is {_pct(1 - s.implied)} {move}, so {_pct(s.implied)} hold. Backing the hold is "
+            f"fading the {move}; every number below is that trade's, with each probability "
+            "read as P(hold).", "",
+        ]
+    else:
+        L += [
+            "Implied probability  =  Points priced  /  Size of the move",
+            f"                     =  {m.points:g}  /  {m.size:g}",
+            f"                     =  {_pct(s.implied)}",
+            "```", "",
+            f"Check it the other way: {_pct(s.implied)} x {m.size:g} = "
+            f"{s.implied * m.size:.2f}bp. Market is at {m.points:g}bp.", "",
+        ]
+    if m.side == "fade":
+        ev_lines = ["EV  =  Points received  -  (Size x Your probability)",
+                    f"    =  {m.points:g} - {m.size:g}({s.q:.4g})"]
+        edge_lines = ["Edge  =  (Market probability - Your probability) x Size",
+                      f"      =  ({_pct(s.implied)} - {_pct(s.q)}) x {m.size:g}"]
+        kelly_line = "f* =  (1-q) - q x (L / W)"
+    else:
+        ev_lines = ["EV  =  (Size x Your probability)  -  Points paid",
+                    f"    =  {m.size:g}({s.q:.4g}) - {m.points:g}"]
+        edge_lines = ["Edge  =  (Your probability - Market probability) x Size",
+                      f"      =  ({_pct(s.q)} - {_pct(s.implied)}) x {m.size:g}"]
+        kelly_line = "f* =  q - (1-q) x (L / W)"
+    L += [
         "---", "",
         "## Step 2 -- Define the two terminal outcomes", "",
         "| Outcome | Contract settles at | Your P&L |",
@@ -79,8 +120,7 @@ def render(m: Model) -> str:
         "---", "",
         "## Step 3 -- Expected value", "",
         "```",
-        f"EV  =  Points {'received' if m.side == 'fade' else 'paid'}  -  (Size x Your probability)",
-        f"    =  {m.points:g} - {m.size:g}({s.q:.4g})",
+        *ev_lines,
         f"    =  {s.ev:+.2f}bp",
         "```", "",
         "### Breakeven", "",
@@ -92,15 +132,14 @@ def render(m: Model) -> str:
         "differing from the market's.", "",
         "### Edge, stated directly", "",
         "```",
-        f"Edge  =  (Market probability - Your probability) x Size",
-        f"      =  ({_pct(s.implied)} - {_pct(s.q)}) x {m.size:g}",
+        *edge_lines,
         f"      =  {s.ev_via_edge:+.2f}bp",
         "```", "",
         f"Which matches EV = {s.ev:+.2f}. Two routes, same answer -- that is your arithmetic check.",
         "",
         "---", "",
         "## Step 4 -- Sensitivity to your probability estimate", "",
-        "| Your q | EV (bp) | |",
+        f"| Your {q_name} | EV (bp) | |",
         "|---|---|---|",
     ]
     for r in m.sensitivity:
@@ -115,9 +154,9 @@ def render(m: Model) -> str:
         f"## Step 5 -- Sizing (Kelly at {m.kelly_fraction:g}x)", "",
         "```",
         f"b  =  W / L  =  {s.gain:g} / {abs(s.loss):g}  =  {s.gain / abs(s.loss):.4f}",
-        "f* =  (1-q) - q x (L / W)",
+        kelly_line,
         "```", "",
-        f"| Your q | Full Kelly | {m.kelly_fraction:g}x Kelly (practical) |",
+        f"| Your {q_name} | Full Kelly | {m.kelly_fraction:g}x Kelly (practical) |",
         "|---|---|---|",
     ]
     for k in m.kelly_rows:
@@ -171,7 +210,8 @@ def render(m: Model) -> str:
     L += [
         "---", "",
         "## Step 6 -- Path risk", "",
-        "| Contract level | Implied probability | Your MTM |",
+        f"Levels are the bp of {move} priced -- the quote you watch.", "",
+        f"| Contract level | Implied {'probability' if m.multi_move else m.prob_label} | Your MTM |",
         "|---|---|---|",
     ]
     for r in m.ladder:
@@ -183,7 +223,7 @@ def render(m: Model) -> str:
         has_pnl = any(x.pnl is not None for x in m.exit_levels)
         # Priced and Price sit together (level, then the instrument quote it
         # implies) ahead of the two P&L columns -- matches the on-screen table.
-        head = "| Exit | Implied | Priced |"
+        head = f"| Exit | {'Implied' if m.multi_move else m.prob_label} | Priced |"
         rule = "|---|---|---|"
         if has_price:
             head, rule = head + " Price |", rule + "---|"
@@ -229,7 +269,8 @@ def render(m: Model) -> str:
                 L.append(f"> Your six counts sum to {st.counts_total:g}, not {st.trials:g} -- "
                          "EV above is still the correct weighted average of what you entered, "
                          "but the split isn't the out-of-100 read the labels promise.")
-            L.append(f"> Counts imply P(move) = {st.implied_p_move:.0%}, not q = {_pct(s.q, 0)}.")
+            L.append(f"> Counts imply P({move}) = {st.implied_p_move:.0%}, not the "
+                     f"{_pct(m.level_q, 0)} the levels are scored against.")
             L.append("")
         L.append("Because you win most of the time, false triggers dominate the arithmetic. "
                  "Size to sit through the drawdown rather than defending a larger position with a stop.")
@@ -267,6 +308,7 @@ def render(m: Model) -> str:
         f"q  =  P(bloc moves) x P(centre joins | bloc moves)",
         f"   =  {_pct(d.p_bloc, 0)} x {_pct(d.p_centre, 0)}",
         f"   =  {_pct(d.q)}",
+        *([f"P(hold)  =  1 - q  =  {_pct(1 - d.q)}"] if ev.is_hold else []),
         "```", "",
         "Useful because it separates the observable from the decisive. The bloc's behaviour",
         "is broadly readable from speeches -- though the RBA never attributes a vote, so this",
@@ -278,7 +320,10 @@ def render(m: Model) -> str:
     for r in m.conditional:
         tag = " -- breakeven" if r.is_breakeven else ""
         L.append(f"| {_pct(r.p_centre, 0)} | **{r.ev:+.2f}bp**{tag} |")
-    L += ["", f"Breakeven is again {_pct(s.breakeven)} -- a property of the payoff, invariant "
+    # P(centre joins) is a chance of the move, so its breakeven is the move's.
+    cond_be = (s.breakeven if m.multi_move
+               else pricing.breakeven_probability(m.market_points, m.size))
+    L += ["", f"Breakeven is again {_pct(cond_be)} -- a property of the payoff, invariant "
           "to the scenario.", ""]
     # ------------------------------------------------------------- Part II
     struct = m.state.get("structure", {})
@@ -297,7 +342,7 @@ def render(m: Model) -> str:
           "| Contract | Days at new rate | Captures |", "|---|---|---|"]
     for c in m.captures:
         L.append(f"| **{c.code}** ({c.month_label}) | {c.days_at_new_rate} of {c.days_in_month} "
-                 f"| {c.days_at_new_rate}/{c.days_in_month} x {m.size:g} = **{c.captured_bp:.2f}bp** |")
+                 f"| {c.days_at_new_rate}/{c.days_in_month} x {m.move_size:g} = **{c.captured_bp:.2f}bp** |")
     if m.near_trap:
         near = m.captures[0]
         L += ["", f"> **The near contract is a trap.** {near.code} captures only "
@@ -334,8 +379,9 @@ def render(m: Model) -> str:
         for row in scen:
             L.append(f"| {row.get('outcome', '')} | {near_leg_pnl(row.get('near_leg', ''), m)} "
                      f"| {row.get('strip', '')} |")
-        L += ["", f"The near leg pays {s.gain:+g} in every no-move scenario and cannot distinguish "
-              "between them. A spread can.", ""]
+        no_move = next((o.pnl for o in m.outcomes if o.label == "Hold"), s.gain)
+        L += ["", f"The near leg makes {no_move:+g} in every no-move scenario and cannot "
+              "distinguish between them. A spread can.", ""]
 
     check = struct.get("checklist") or []
     if check:

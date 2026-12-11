@@ -21,7 +21,7 @@ from typing import Any, Iterable, Sequence
 from . import sizing
 from .contracts import CAPTURE_WARNING_THRESHOLD
 from .econ_calendar import CPI_M, CPI_Q, GDP, LABOUR, WPI, Event
-from .pricing import Direction, Side, implied_probability
+from .pricing import Leg, Move, Side, flip, implied_probability, leg
 
 SCENARIOS: tuple[str, ...] = ("dovish", "base", "hawkish")
 
@@ -211,8 +211,8 @@ class TradeContext:
     """Everything the playbook needs from the meeting, in one object."""
     points: float
     size: float
-    q: float
-    direction: Direction
+    q: float                    # P(direction) -- a chance of the MOVE
+    direction: Move             # the move the quote measures, never "hold"
     capture: float = 1.0
     dv01: float = 0.0
     max_drawdown: float = 0.0
@@ -223,7 +223,7 @@ class TradeContext:
     contract_label: str = ""
     meeting_label: str = ""
     market_level_bp: float | None = None
-    side: str = "back"
+    side: str = "back"          # the side held ON the move
 
     @property
     def direction_sign(self) -> int:
@@ -243,19 +243,34 @@ class TradeContext:
         """The level your own q says is fair, in bp priced."""
         return self.size * self.q
 
+    @property
+    def pay_side(self) -> Side:
+        """The side that pays: long higher rates -- backing a hike, fading a cut."""
+        return "back" if self.direction == "hike" else "fade"
+
 
 def context_from_model(M: Any,
                        market_level_bp: float | None = None) -> TradeContext | None:
-    """Read the context off a built `core.model.Model`."""
+    """Read the context off a built `core.model.Model`.
+
+    The card reprices the QUOTE after a print, so it works on the move the
+    strip prices: its bp, P(move) and the side held on it. A hold is the
+    mirrored move trade here -- backing a hold against a hike is fading the
+    hike -- so its card is that trade's, number for number. A count of moves
+    keeps its effective binary, as it always has."""
     if M.points is None or M.summary is None:
         return None
     capture = float(M.capture or 1.0)
     usable = capture >= CAPTURE_WARNING_THRESHOLD
+    if M.multi_move:
+        points, q, side = float(M.points), float(M.summary.q), str(M.side or "back")
+    else:
+        points, q, side = float(M.level_points), float(M.q_move), str(M.level_side)
     return TradeContext(
-        points=float(M.points),
+        points=points,
         size=float(M.size),
-        q=float(M.summary.q),
-        direction=M.direction,
+        q=q,
+        direction=M.move_direction,
         capture=capture if usable else 1.0,
         dv01=float(M.dv01 or 0.0),
         max_drawdown=float(M.max_drawdown or 0.0),
@@ -266,7 +281,7 @@ def context_from_model(M: Any,
         contract_label=M.contract_label,
         meeting_label=M.label,
         market_level_bp=market_level_bp,
-        side=str(M.side or "back"),
+        side=side,
     )
 
 
@@ -293,15 +308,16 @@ class ScenarioOutcome:
     q: float = 0.0
     fair_bp: float = 0.0
     own_edge_bp: float = 0.0
+    leg: Leg | str = ""         # receive / pay for `side` on the move; "" unset
 
     @property
     def tradeable(self) -> bool:
         return self.action in (ACTION_REC, ACTION_PAY)
 
 
-def action_for(best_side: Side, direction: Direction) -> str:
+def action_for(best_side: Side, direction: Move) -> str:
     """`rec` or `pay` for a side/direction pair."""
-    return ACTION_REC if (best_side == "fade") == (direction == "hike") else ACTION_PAY
+    return ACTION_REC if leg(best_side, direction) == "receive" else ACTION_PAY
 
 
 def _size_at(level: float, side: Side, ctx: TradeContext) -> tuple[int, bool]:
@@ -337,7 +353,7 @@ def resolve(scenario: str, move_bp: float | None, ctx: TradeContext,
             new_implied=implied_probability(anchor, ctx.size),
             edge_bp=0.0, best_side="fade", action=ACTION_UNSET, clamped=False,
             delta_rate_bp=0.0, delta_price=0.0, price=ctx.anchor_price,
-            lots=0, breach=False, pay_level=base, side="back",
+            lots=0, breach=False, pay_level=base, side=ctx.pay_side,
             q=ctx.q, fair_bp=ctx.fair)
 
     move = abs(entered or 0.0)
@@ -354,12 +370,14 @@ def resolve(scenario: str, move_bp: float | None, ctx: TradeContext,
     delta_price = -delta_rate_bp / 100.0
     price = None if ctx.anchor_price is None else ctx.anchor_price + delta_price
 
+    # Flat: the pay level pays and the receive level receives -- for a hike
+    # that is backing and fading it, for a cut the other way round.
     if owned_side is not None:
         trade_level, trade_side = base, owned_side
     elif action == ACTION_REC and receive_level_bp is not None:
-        trade_level, trade_side = rec_level, "fade"
+        trade_level, trade_side = rec_level, flip(ctx.pay_side)
     else:
-        trade_level, trade_side = base, "back"
+        trade_level, trade_side = base, ctx.pay_side
     pnl_bp = ((trade_level - new_points) if trade_side == "fade"
               else (new_points - trade_level))
     own_edge_bp = ((trade_level - ctx.fair) if trade_side == "fade"
@@ -378,7 +396,8 @@ def resolve(scenario: str, move_bp: float | None, ctx: TradeContext,
         delta_rate_bp=delta_rate_bp, delta_price=delta_price, price=price,
         lots=lots, breach=breach, pnl_bp=pnl_bp, pnl_usd=pnl_usd,
         pay_level=trade_level, side=trade_side,
-        q=ctx.q, fair_bp=ctx.fair, own_edge_bp=own_edge_bp)
+        q=ctx.q, fair_bp=ctx.fair, own_edge_bp=own_edge_bp,
+        leg=leg(trade_side, ctx.direction))
 
 
 def scenario_context(scenario: str, card: dict, ctx: TradeContext
@@ -554,7 +573,7 @@ def trigger_lines(day: ReleaseDay, card: dict,
         threshold = ("" if spec is None or number is None
                      else f"{spec.label} {'≥' if _hits_at_or_above(spec, outcome.name) else '≤'} "
                           f"{spec.fmt(number)}")
-        word = "pay" if outcome.side == "back" else "receive"
+        word = outcome.leg or ("pay" if outcome.side == "back" else "receive")
         where = (f" at {outcome.pay_level:.1f}bp"
                  if outcome.pay_level is not None else "")
         pnl_bp = outcome.pnl_bp or 0.0  # normalise -0.0 for the +.1f display

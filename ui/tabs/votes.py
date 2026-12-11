@@ -137,7 +137,7 @@ def _roster_editor(ctx: Ctx, year: int) -> None:
 def _count(ctx: Ctx) -> None:
     M, P = ctx.M, ctx.P
     a, d = M.arithmetic, M.decomposition
-    C.section(f"Scenario: the bloc votes for the {M.direction}",
+    C.section(f"Scenario: the bloc votes for the {M.move_direction}",
               "a bloc of dissenters is not a decision")
     C.board([C.Fig("Voters", f"{a.total_voters}", "every member votes"),
              C.Fig("Majority needed", f"{a.votes_needed}", "Governor holds a casting vote"),
@@ -151,12 +151,16 @@ def _count(ctx: Ctx) -> None:
             "Separates the observable (the bloc, readable from speeches) from the decisive "
             "(the centre, which settles the contract).",
             f"{d.p_bloc:.0%} x {d.p_centre:.0%} = {d.q:.1%}", "decomp"))
-        C.table(["Component", "Value"],
-                [["P(bloc votes for the move)", f"{d.p_bloc:.0%}"],
-                 ["P(centre joins | bloc moves)", f"{d.p_centre:.0%}"],
-                 ["q (decomposed)", f"{d.q:.1%}"],
-                 ["q (recorded)", "—" if d.override_q is None else f"{d.override_q:.1%}"]],
-                numeric=(1,), mark_rows=[2])
+        rows = [["P(bloc votes for the move)", f"{d.p_bloc:.0%}"],
+                ["P(centre joins | bloc moves)", f"{d.p_centre:.0%}"],
+                ["q (decomposed)", f"{d.q:.1%}"],
+                ["q (recorded)", "—" if d.override_q is None else f"{d.override_q:.1%}"]]
+        # q is the chance of the move; a hold trade sizes on its complement.
+        hold = M.event.is_hold and not M.multi_move
+        if hold:
+            rows.append([f"{M.prob_label} = 1 − q, sized on", f"{M.q:.1%}"])
+        C.table(["Component", "Value"], rows, numeric=(1,),
+                mark_rows=[2, 4] if hold else [2])
         if d.override_q is not None:
             if d.reconciles:
                 C.good("✓ Reconciles.", P)
@@ -176,7 +180,10 @@ def _count(ctx: Ctx) -> None:
                  for r in M.conditional],
                 numeric=(1,), mark_rows=marked,
                 colours={(i, 1): pnl_colour(r.ev, P) for i, r in enumerate(M.conditional)})
-        C.note(f"Breakeven is again {M.summary.breakeven:.0%} — a property of the payoff, "
+        # P(centre joins) is a chance of the move, so the breakeven here is the
+        # move's -- for a hold, not the P(hold) breakeven on the Sizing tab.
+        be = next((r.p_centre for r in M.conditional if r.is_breakeven), M.summary.breakeven)
+        C.note(f"Breakeven is again {be:.0%} — a property of the payoff, "
                "invariant to the scenario.")
 
 
@@ -283,7 +290,7 @@ def _published(ctx: Ctx) -> None:
                 colours=colours, nowrap=True)
     a = M.arithmetic
     C.note(f"Your roster: {a.mover_count} move candidate{'' if a.mover_count == 1 else 's'} "
-           f"for a {M.direction}, {a.votes_needed} needed. The Board last split "
+           f"for a {M.move_direction}, {a.votes_needed} needed. The Board last split "
            + ("never" if last_split is None else
               f"{last_split.split} in {last_split.when:%B %Y} ({last_split.votes.get(last_split.action, 0)} "
               f"for the {last_split.action}, {last_split.dissents} {last_split.dissent_side or 'against'})")

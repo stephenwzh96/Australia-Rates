@@ -226,8 +226,10 @@ def _apply(chart: alt.Chart, p: Palette, height: int) -> alt.Chart:
 
 
 def ev_curve(points: float, size: float, q: float, side: Side, p: Palette,
-             height: int = 210) -> alt.LayerChart:
-    """EV across the full range of q, with breakeven and your estimate marked."""
+             height: int = 210, x_title: str = "your probability of the move",
+             ) -> alt.LayerChart:
+    """EV across the full range of q, with breakeven and your estimate marked.
+    `x_title` names what q is a probability OF -- a hold's is P(hold)."""
     grid = [i / 200 for i in range(0, 201)]
     df = pd.DataFrame({
         "q": grid,
@@ -240,7 +242,7 @@ def ev_curve(points: float, size: float, q: float, side: Side, p: Palette,
     area = (
         alt.Chart(df).mark_area(opacity=0.13, interpolate="monotone")
         .encode(
-            x=alt.X("q:Q", axis=alt.Axis(format="%", title="your probability of the move", tickCount=6)),
+            x=alt.X("q:Q", axis=alt.Axis(format="%", title=x_title, tickCount=6)),
             y=alt.Y("ev:Q", axis=alt.Axis(title="expected value (bp)")),
             y2=alt.datum(0),
             color=alt.Color("sign:N", scale=alt.Scale(
@@ -456,8 +458,10 @@ def capital_at_risk(ladder, p: Palette, height: int = 230) -> alt.LayerChart:
     return _apply(alt.layer(*layers), p, height)
 
 
-def mtm_ladder(rows, p: Palette, height: int | None = None) -> alt.LayerChart:
-    """Adverse-path ladder. Diverging by sign; entry row marked."""
+def mtm_ladder(rows, p: Palette, height: int | None = None,
+               label: str = "implied") -> alt.LayerChart:
+    """Adverse-path ladder. Diverging by sign; entry row marked. `label` names
+    the probability beside each level -- P(hold) for a hold."""
     df = pd.DataFrame([
         {"level": f"{r.level:g}bp", "order": r.level, "implied": r.implied,
          "mtm": r.mtm, "entry": r.is_entry}
@@ -473,7 +477,7 @@ def mtm_ladder(rows, p: Palette, height: int | None = None) -> alt.LayerChart:
             color=alt.condition(alt.datum.mtm >= 0, alt.value(p.positive), alt.value(p.negative)),
             opacity=alt.condition(alt.datum.entry, alt.value(0.35), alt.value(0.9)),
             tooltip=[alt.Tooltip("level:N", title="contract"),
-                     alt.Tooltip("implied:Q", format=".0%", title="implied"),
+                     alt.Tooltip("implied:Q", format=".0%", title=label),
                      alt.Tooltip("mtm:Q", format="+.1f", title="MTM (bp)")],
         )
     )
@@ -746,7 +750,8 @@ def bbsw_basis(periods, p: Palette, height: int = 200) -> alt.LayerChart:
 
 def mc_fan_chart(result, points: float, size: float, side: Side, p: Palette,
                  height: int = 260, release_days: dict[int, list[str]] | None = None,
-                 family_colour: dict[str, str] | None = None) -> alt.LayerChart:
+                 family_colour: dict[str, str] | None = None,
+                 review_level: float | None = None) -> alt.LayerChart:
     """A sample of simulated pre-announcement paths, so the touch counts in
     the table above are a distance you can see rather than a number to take
     on trust. Solid = the driftless diffusion; dashed = the decision jump for
@@ -823,7 +828,9 @@ def mc_fan_chart(result, points: float, size: float, side: Side, p: Palette,
     ref_df = pd.DataFrame([
         {"y": points, "label": f"entry {points:g}bp", "colour": p.accent},
         {"y": result.target_level, "label": f"target {result.target_level:g}bp", "colour": p.muted},
-        {"y": result.stop_level, "label": f"stop {result.stop_level:g}bp", "colour": p.muted},
+        ({"y": review_level, "label": f"review {review_level:g}bp", "colour": p.muted}
+         if review_level is not None else
+         {"y": result.stop_level, "label": f"stop {result.stop_level:g}bp", "colour": p.muted}),
     ])
     marker_layers = []
     if dated:

@@ -32,9 +32,10 @@ def trade_name(M) -> tuple[str, str]:
     if not M.priced:
         return title, "not priced yet"
     code = (M.contract_label or "").split(" — ")[0].strip()
-    size = M.move_size if M.multi_move else M.size
-    pts = M.move_points if M.multi_move else M.points
-    bits = [f"{M.trade_side} {size:g}bp {M.direction}", f"{pts:g}bp priced"]
+    pts = M.move_points
+    bits = [M.trade_words]
+    if pts is not None:
+        bits.append(f"{pts:g}bp {M.move_direction + ' ' if M.event.is_hold else ''}priced")
     if code and code.lower() != "custom dv01":
         bits.append(code)
     return title, " · ".join(bits)
@@ -78,17 +79,21 @@ def render(ctx: Ctx, root: Path) -> None:
 
 def _trade(M, P) -> None:
     _sec("The trade")
-    leg = "Receive" if (M.trade_side == "fade") == (M.direction == "hike") else "Pay"
+    leg = M.leg.title()
     to_decision = (f"{M.days_to_meeting}d" if M.days_to_meeting > 0
                    else "today" if M.days_to_meeting == 0 else f"decided {M.meeting.end:%d %b}")
-    desc = (f"{leg} — {M.trade_side} {M.moves.moves_you:g} of {M.moves.n} {M.moves.size:g}bp "
-            f"{M.direction}s by {M.horizon[-1].label}" if M.multi_move
-            else f"{leg} — {M.trade_side} {M.size:g}bp {M.direction}")
+    if M.multi_move:
+        held = "the hold: " if M.event.is_hold else ""
+        desc = (f"{leg} — {M.trade_side} {held}{M.moves.moves_you:g} of {M.moves.n} "
+                f"{M.moves.size:g}bp {M.move_direction}s by {M.horizon[-1].label}")
+    else:
+        desc = f"{leg} — {M.trade_words}"
     rows = [C.verdict_row("Leg", desc, P.accent, emph=True),
             C.verdict_row("To the decision", to_decision + (" · in blackout" if M.in_blackout else ""))]
     by_label = {x.label: x for x in M.exit_levels}
     for label, name in (("Target -- reassess", "Take profit"), ("Target -- partial", "Partial TP"),
-                        ("Stop -- reassess", "Stop loss"), ("Stop -- hard floor", "Hard floor")):
+                        ("Stop -- reassess", "Stop loss"), ("Stop -- review only", "Review level"),
+                        ("Stop -- hard floor", "Hard floor")):
         x = by_label.get(label)
         if x is None:
             continue
@@ -103,9 +108,11 @@ def _view(M, P) -> None:
     s = M.summary
     _sec("The view and the edge")
     cond = M.conditional_ev_at
+    # A count of moves prices an equivalent binary; its q is the chance it wins.
+    of = "probability" if M.multi_move else M.prob_label
     _rows([
-        C.verdict_row("Market-implied probability", f"{s.implied:.0%}"),
-        C.verdict_row("Your probability", f"{s.q:.1%}", P.accent),
+        C.verdict_row(f"Market-implied {of}", f"{s.implied:.0%}"),
+        C.verdict_row(f"Your {of}", f"{s.q:.1%}", P.accent),
         C.verdict_row("Margin of safety", f"{s.margin * 100:.1f}pp"),
         C.verdict_row("Expected value", f"{s.ev:+.2f}bp", pnl_colour(s.ev, P), emph=True),
         C.verdict_row("Max gain / max loss", f"{s.gain:+g} / {s.loss:+g}  (1 : {s.rr:.1f})"),
@@ -122,7 +129,7 @@ def _size(M, P) -> None:
         _rows([C.verdict_row(f"{sizing.fraction_label(M.kelly_fraction)} Kelly",
                              "no edge — do not size")])
         return
-    util = (f"{rung.max_loss / M.daily_limit:.0%} of A${M.daily_limit:,.0f}"
+    util = (f"{rung.at_risk / M.daily_limit:.0%} of A${M.daily_limit:,.0f}"
             if M.daily_limit > 0 else "no cap")
     _rows([
         C.verdict_row("Instrument", f"{M.contract_label} (A${M.dv01:,.2f}/bp)"
@@ -150,12 +157,17 @@ def _watch(ctx: Ctx, P) -> None:
                           else f"{a.mover_count}/{a.total_voters} movers · need {a.votes_needed}")]
     if a.blocs:
         rows.append(C.verdict_row("Blocs", " · ".join(f"{b.bloc} {b.count}" for b in a.blocs)))
+    # The vote read is a chance of the move; a hold is its complement.
+    ev = M.event
     rows.append(C.verdict_row("P(bloc) × P(centre)",
-                              f"{d.p_bloc:.0%} × {d.p_centre:.0%} = {d.q:.1%}", P.accent))
+                              f"{d.p_bloc:.0%} × {d.p_centre:.0%} = {d.q:.1%}"
+                              + (f" → {ev.prob_label} {ev.prob(d.q):.1%}" if ev.is_hold else ""),
+                              P.accent))
     if d.override_q is not None and abs(d.override_q - d.q) > 0.0005:
-        rows.append(C.verdict_row("Recorded q", f"{d.override_q:.1%}", P.accent, emph=True))
-    rows.append(C.verdict_row("Decision", f"{M.meeting.end:%a %d %b} · {M.direction} "
-                              f"{M.move_size:g}bp" + (" · SMP" if M.meeting.has_smp else ""),
+        rows.append(C.verdict_row(f"Recorded {ev.prob_label if ev.is_hold else 'q'}",
+                                  f"{ev.prob(d.override_q):.1%}", P.accent, emph=True))
+    rows.append(C.verdict_row("Decision", f"{M.meeting.end:%a %d %b} · "
+                              f"{ev.describe(M.move_size)}" + (" · SMP" if M.meeting.has_smp else ""),
                               P.accent, emph=True))
     if M.days_to_meeting >= 0:
         rows.append(C.verdict_row("Tier 1 before the decision",
@@ -203,15 +215,19 @@ def header(ctx: Ctx) -> None:
         figures.append(("cash", f"{cash:.2f}%", None))
     if M.priced:
         s = M.summary
-        pts = M.move_points if M.multi_move else M.points
-        figures += [("priced", f"{pts:g}bp", None),
-                    ("mkt", f"{s.implied:.0%}", None),
-                    ("you", f"{s.q:.1%}", P.accent),
+        pts = M.move_points
+        if pts is not None:
+            figures.append(("priced", f"{pts:g}bp" + (f" {M.move_direction}"
+                                                      if M.event.is_hold else ""), None))
+        # A hold's probabilities are P(hold); say so where it is not the move.
+        held = " hold" if M.event.is_hold and not M.multi_move else ""
+        figures += [("mkt" + held, f"{s.implied:.0%}", None),
+                    ("you" + held, f"{s.q:.1%}", P.accent),
                     ("EV", f"{s.ev:+.2f}bp", pnl_colour(s.ev, P))]
         rung = M.sizing_ladder.selected if M.sizing_ladder and M.sizing_ladder.ok else None
         if rung:
             figures.append(("size", f"{rung.contracts:,} lots", None))
-            figures.append(("risk", f"-A${rung.max_loss:,.0f}",
+            figures.append(("risk", f"-A${rung.at_risk:,.0f}",
                             None if rung.within_daily_limit else P.critical))
     else:
         figures.append(("trade", "not priced", P.muted))

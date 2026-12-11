@@ -88,6 +88,20 @@ class Model:
     warnings: list[str] = field(default_factory=list)
     moves: moves_mod.MovesSummary | None = None
     horizon: list[Meeting] = field(default_factory=list)
+    # The stop is a level to re-read the thesis at, not an order; the
+    # simulation then ran with `simulated_stop` at the market bound.
+    stop_review_only: bool = False
+    simulated_stop: float | None = None
+
+    # What the trade is on. `points`, `q` and `side` above are the EVENT's --
+    # for a hold, the hold's points (size - the move's), P(hold) and the side
+    # the user took on the hold. `market_points` and `q_move` are the quote's:
+    # bp of the move priced and P(move), the space every level is read in.
+    # The RBA holds at most meetings, so a hold is often the natural event.
+    event: pricing.Event = field(default_factory=lambda: pricing.Event("hike", "hike"))
+    market_points: float | None = None
+    q_move: float | None = None
+    chosen_side: pricing.Side = "fade"
 
     @property
     def priced(self) -> bool:
@@ -99,24 +113,45 @@ class Model:
         return self.moves is not None
 
     @property
+    def move_direction(self) -> pricing.Move:
+        """The move the market quote measures -- the hold's `against`."""
+        return self.event.move
+
+    @property
+    def leg(self) -> pricing.Leg:
+        """Receive or pay, for the event and side the user chose."""
+        return self.event.leg(self.chosen_side)
+
+    @property
+    def prob_label(self) -> str:
+        """`P(hold)` / `P(hike)` -- what every single-meeting probability is of."""
+        return self.event.prob_label
+
+    @property
+    def trade_words(self) -> str:
+        """`back hold vs 25bp hike`, `fade 25bp cut`."""
+        return f"{self.chosen_side} {self.event.describe(self.move_size)}"
+
+    @property
     def move_size(self) -> float:
         """The size of ONE RBA move, never the collapsed scale."""
         return self.moves.size if self.moves is not None else self.size
 
     @property
     def move_points(self) -> float | None:
-        """The bp the market prices by the horizon. See `move_size`."""
-        return self.moves.points if self.moves is not None else self.points
+        """The bp of the move the market prices by the horizon. See `move_size`."""
+        return self.moves.points if self.moves is not None else self.market_points
 
     @property
     def trade_side(self) -> pricing.Side:
-        """The side the USER took (the effective binary bet is always long)."""
-        return self.moves.side if self.moves is not None else self.side
+        """The side the USER took, on the event they chose. Words only: the
+        level maths reads `level_side`, which a hold flips."""
+        return self.chosen_side
 
     @property
     def level_points(self) -> float | None:
         """Entry as the MARKET quotes it, for anything in Step 6."""
-        return self.moves.points if self.moves is not None else self.points
+        return self.moves.points if self.moves is not None else self.market_points
 
     @property
     def level_size(self) -> float:
@@ -127,15 +162,23 @@ class Model:
     def level_q(self) -> float | None:
         """P(any one meeting moves) -- the terminal split Step 6 runs on."""
         if self.moves is None:
-            return self.q
+            return self.q_move
         return self.moves.moves_you / self.moves.n if self.moves.n else 0.0
 
     @property
+    def level_side(self) -> pricing.Side:
+        """The side on the market's quote of the move: a backed hold fades it."""
+        return self.moves.side if self.moves is not None else self.event.move_side(self.chosen_side)
+
+    @property
     def conditional_ev_at(self) -> float | None:
-        """EV assuming the bloc already voted yes, at the given P(centre joins)."""
-        if self.points is None:
+        """EV assuming the bloc already voted yes, at the given P(centre joins).
+        P(centre) is a chance of the MOVE, so this is read on the quote. A
+        count of moves has no single bloc vote to condition on."""
+        if self.market_points is None or self.moves is not None:
             return None
-        return pricing.expected_value(self.points, self.size, self.decomposition.p_centre, self.side)
+        return pricing.expected_value(self.market_points, self.size,
+                                      self.decomposition.p_centre, self.level_side)
 
 
 def _f(x: Any) -> float | None:
@@ -225,15 +268,26 @@ def build(state: dict[str, Any],
     # number the user types, so it is clamped here and flagged below.
     raw_size = _f(trade.get("size"))
     size = raw_size if (raw_size or 0) > 0 else 25.0
-    side: pricing.Side = trade.get("side", "fade")
-    direction: pricing.Direction = trade.get("direction", "hike")
+    # `points` is the bp of the MOVE the market prices, for every event -- the
+    # number the strip shows. A hold is priced against that move; see
+    # `pricing.Event` for the two spaces this sets up.
+    chosen_side: pricing.Side = "back" if trade.get("side") == "back" else "fade"
+    event = pricing.Event.of(trade.get("direction"), trade.get("against"))
+    direction: pricing.Direction = event.direction
+    move_side = event.move_side(chosen_side)
+    side: pricing.Side = chosen_side
     kf = _f(trade.get("kelly_fraction")) or pricing.DEFAULT_KELLY_FRACTION
 
+    # The vote read is a read on the MOVE: the bloc votes for the hike, and a
+    # hold is what happens when it does not carry. Stored as P(move) for every
+    # event, so switching the frame never changes the view.
     override = _f(prob.get("override_q"))
     p_bloc = _f(prob.get("p_bloc")) or 0.0
     p_centre = _f(prob.get("p_centre")) or 0.0
     decomposition = votes.decompose(p_bloc, p_centre, override)
-    q = override if prob.get("mode") == "manual" and override is not None else decomposition.q
+    q_move = override if prob.get("mode") == "manual" and override is not None else decomposition.q
+    market_points = points
+    q = event.prob(q_move)
 
     # A contract whose price carries several undecided meetings (an IB month
     # past the next decision, or an IR bill spanning one or two of them) is a
@@ -246,13 +300,19 @@ def build(state: dict[str, Any],
         n_moves = _f(mv.get("moves"))
         if n_moves is None:
             n_moves = points / size          # open on the market's own count
-        moves_view = moves_mod.summarise(points, size, len(horizon), n_moves, side,
+        # A count of moves: backing a hold is fading the count, with every
+        # meeting holding the best case.
+        moves_view = moves_mod.summarise(points, size, len(horizon), n_moves, move_side,
                                          mv.get("coherence") or moves_mod.DEFAULT_COHERENCE)
         points, size, q = moves_view.effective
         side = "back"                        # the effective bet is always long
+    elif points is not None:
+        points = event.points(points, size)
 
-    level_points, level_size, level_q = points, size, q
-    level_side: pricing.Side = side
+    # Step 6 and everything read off the quote: the move's bp, P(move) and the
+    # side on the move.
+    level_points, level_size, level_q = market_points, size, q_move
+    level_side: pricing.Side = move_side
     if moves_view is not None:
         level_points = moves_view.points
         level_size = moves_view.size * moves_view.n
@@ -267,6 +327,16 @@ def build(state: dict[str, Any],
             "zero or negative size has no meaning.")
     if not meeting.verified:
         warnings.append("Meeting date is unverified - confirm against rba.gov.au.")
+    if market_points is not None and market_points < 0:
+        other = "cut" if event.move == "hike" else "hike"
+        warnings.append(
+            f"Points priced is {market_points:g}bp: below zero, the strip prices a {other}, "
+            f"not a {event.move}. Points are the bp of the {event.move} priced -- switch the "
+            f"event to {other} (or hold vs {other}) and enter {abs(market_points):g}bp.")
+    elif market_points is not None and moves_view is None and market_points > size:
+        warnings.append(
+            f"Points priced is {market_points:g}bp, more than the {size:g}bp move itself: "
+            "one meeting cannot price past a full move.")
     if prob.get("mode") == "decomposition" and override is not None and not decomposition.reconciles:
         warnings.append(
             f"Decomposition gives {decomposition.q:.1%} but the recorded estimate is {override:.1%}. "
@@ -338,15 +408,23 @@ def build(state: dict[str, Any],
     stop = None
     monte_carlo: montecarlo.MonteCarloResult | None = None
     conditional: list[votes.ConditionalRow] = []
+    stop_review_only = bool(pth.get("stop_review_only"))
+    simulated_stop: float | None = None
 
     if points is not None:
         summary = pricing.summarise(points, size, q, side, direction, kf)
-        outcomes = pricing.terminal_outcomes(points, size, side, direction)
-        sens = pricing.sensitivity(points, size, side,
-                                   _with(state.get("sensitivity_grid") or pricing.DEFAULT_Q_GRID, q))
-        kelly_rows = pricing.kelly_table(points, size, side,
-                                         _with(state.get("kelly_grid", (0.10, 0.15, 0.20, 0.25)), q),
-                                         kf)
+        # The two terminal states on the quote -- no move at 0bp, the move at
+        # its size -- with the P&L of the side actually held on it.
+        outcomes = (pricing.terminal_outcomes(market_points, size, move_side, event.move)
+                    if moves_view is None else
+                    pricing.terminal_outcomes(points, size, side, event.move))
+        # Every grid carries the live input as well as its saved rows. Saved
+        # grids are chances of the MOVE; a hold reads the same rows as P(hold).
+        frame = event.prob if moves_view is None else (lambda g: g)
+        sens = pricing.sensitivity(points, size, side, _with(
+            [frame(g) for g in state.get("sensitivity_grid") or pricing.DEFAULT_Q_GRID], q))
+        kelly_rows = pricing.kelly_table(points, size, side, _with(
+            [frame(g) for g in state.get("kelly_grid", (0.10, 0.15, 0.20, 0.25))], q), kf)
         ladder_rows = path.ladder(level_points, level_size, pth.get("ladder_levels") or None,
                                   level_side)
         sizing_ladder = sizing.build_ladder(
@@ -359,7 +437,11 @@ def build(state: dict[str, Any],
                 f"A${sizing_ladder.selected.max_loss:,.0f} against a "
                 f"A${daily_limit:,.0f} daily limit - that is a breach, not a size."
             )
-        conditional = votes.conditional_ev(points, size, side,
+        # P(centre joins) is a chance of the move, so this table is read on the
+        # quote: identical for a hold and the move trade it mirrors.
+        cond_points, cond_side = ((market_points, move_side) if moves_view is None
+                                  else (points, side))
+        conditional = votes.conditional_ev(cond_points, size, cond_side,
                                            _with(state.get("centre_grid", (0.20, 0.30, 0.40, 0.50)),
                                                  decomposition.p_centre))
 
@@ -379,14 +461,20 @@ def build(state: dict[str, Any],
         partial_target_level = _f(pth.get("partial_target_level")) or None
         partial_share = _f(pth.get("partial_share")) or 0.5
         exit_levels = path.exit_map(
-            level_points, level_size, level_side, direction,
+            level_points, level_size, level_side, event.move,
             reassess_target=target_level, reassess_stop=stop_level,
             position_dv01=selected_rung.position_dv01 if selected_rung else None,
             current_price=_f(pth.get("current_price")),
             capture=capture if capture_usable else 1.0,
             hard_stop=_f(pth.get("hard_stop_level")),
             partial_target=partial_target_level,
+            stop_review_only=stop_review_only,
         )
+        if moves_view is None and event.is_hold:
+            # Levels stay the quote you watch; the probability beside each one
+            # is the event's -- P(hold) at 2bp of hike priced is 92%.
+            ladder_rows = [replace(r, implied=event.prob(r.implied)) for r in ladder_rows]
+            exit_levels = [replace(x, implied=event.prob(x.implied)) for x in exit_levels]
 
         for x in exit_levels:
             if x.misplaced:
@@ -439,6 +527,14 @@ def build(state: dict[str, Any],
                 "level flagged above and it will run."
             )
 
+        # A review-only stop is where the thesis is re-read, not an order, so
+        # the simulation and the stop-cost decomposition run target-only: the
+        # stop sits at the market bound, where the move is priced out anyway.
+        # Scoring it as a fill charged the trade for exits the desk never takes.
+        simulated_stop = stop_level
+        if stop_review_only and stop_level is not None:
+            simulated_stop = path.bound_levels(level_size, level_side)[1]
+
         monte_carlo: montecarlo.MonteCarloResult | None = None
         if (vol_estimate is not None and levels_placed
                 and target_level is not None and stop_level is not None):
@@ -455,7 +551,7 @@ def build(state: dict[str, Any],
                 vol_estimate = replace(
                     vol_estimate, schedule=tuple(vol_schedule.sigmas))
             monte_carlo = montecarlo.simulate_exit_paths(
-                level_points, level_size, level_q, target_level, stop_level, vol_estimate,
+                level_points, level_size, level_q, target_level, simulated_stop, vol_estimate,
                 trading_days,
                 vol_uncertainty=bool(pth.get("vol_uncertainty")), days=sim_days, when=when,
                 partial_target_level=partial_target_level, partial_share=partial_share)
@@ -481,7 +577,7 @@ def build(state: dict[str, Any],
         any_counts = any((counts.get(k) or 0.0) > 0 for k in _count_keys)
         if stop_level is not None and any_counts:
             stop = path.stop_analysis(
-                level_points, level_size, level_q, stop_level,
+                level_points, level_size, level_q, simulated_stop,
                 counts["no_move_never_breached"],
                 counts["no_move_falsely_stopped"],
                 counts["move_stopped_early"],
@@ -540,4 +636,7 @@ def build(state: dict[str, Any],
         calendar_events=calendar_events,
         warnings=warnings,
         moves=moves_view, horizon=horizon,
+        stop_review_only=stop_review_only, simulated_stop=simulated_stop,
+        event=event, market_points=market_points, q_move=q_move,
+        chosen_side=chosen_side,
     )

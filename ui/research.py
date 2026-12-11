@@ -521,8 +521,9 @@ def _call_summary(ctx: Ctx, book) -> None:
         C.Fig("Dispersion (12m)", "—" if spread12 is None else f"{spread12} moves",
               "" if spread12 is None else ("unanimous" if spread12 == 0 else "hawk−dove spread")),
     ])
-    if M.priced and M.points and M.size and not M.multi_move:
-        strip = pricing.implied_probability(M.points, M.size)
+    # Street vs strip, both as P(move): the quote's own bp, whatever the event.
+    if M.priced and M.level_points and M.size and not M.multi_move:
+        strip = pricing.implied_probability(M.level_points, M.size)
         movers = t["hike"] + t["cut"]
         street = movers / n if n else 0.0
         gap = street - strip

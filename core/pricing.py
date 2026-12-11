@@ -20,9 +20,100 @@ from dataclasses import dataclass
 from typing import Literal, Sequence
 
 Side = Literal["fade", "back"]
-Direction = Literal["hike", "cut"]
+Move = Literal["hike", "cut"]
+Direction = Literal["hike", "cut", "hold"]
+Leg = Literal["receive", "pay"]
+
+MOVES: tuple[Move, ...] = ("hike", "cut")
+#: A strip read is signed: + is bp of hike priced, - bp of cut.
+MOVE_SIGN: dict[str, int] = {"hike": 1, "cut": -1}
 
 DEFAULT_KELLY_FRACTION = 0.25
+
+
+def flip(side: Side) -> Side:
+    return "back" if side == "fade" else "fade"
+
+
+def leg(side: Side, move: Move) -> Leg:
+    """Receive or pay: the one rule every receive/pay word in the app reads.
+
+    You receive when you are long lower rates -- fading a hike, or backing a
+    cut. `side` is the side ON `move`; for a hold, pass `Event.move_side`."""
+    return "receive" if (side == "fade") == (move == "hike") else "pay"
+
+
+@dataclass(frozen=True)
+class Event:
+    """What the trade is ON, and the move the market quote measures.
+
+    `direction` is the event you back or fade: a hike, a cut or a hold. A hold
+    is priced against ONE move, `move`, because a futures strip quotes only
+    the net: 4.98bp of hike priced is 80% hold, 20% hike. Backing a hold IS
+    fading that move, so every hold number is either the mirrored move trade's
+    own (EV, P&L, Kelly, levels) or its complement (any probability).
+
+    Points priced stay the bp of `move` for every event -- the number the
+    strip shows -- and `points` turns them into the event's own."""
+    direction: Direction
+    move: Move
+
+    @classmethod
+    def of(cls, direction: object = "hike", against: object = None) -> "Event":
+        """Read off saved state. Anything unrecognised is a hike, as it always
+        was; a hold with no `against` is held against a hike."""
+        d = str(direction or "hike").strip().lower()
+        if d == "hold":
+            a = str(against or "hike").strip().lower()
+            return cls("hold", a if a in MOVES else "hike")
+        m: Move = d if d in MOVES else "hike"  # type: ignore[assignment]
+        return cls(m, m)
+
+    @property
+    def is_hold(self) -> bool:
+        return self.direction == "hold"
+
+    @property
+    def name(self) -> str:
+        return self.direction
+
+    @property
+    def prob_label(self) -> str:
+        return f"P({self.direction})"
+
+    def points(self, move_points: float, size: float) -> float:
+        """The event's own points: a hold priced at 80% is 20bp of a 25bp
+        event, the complement of the move's 5bp."""
+        return size - move_points if self.is_hold else move_points
+
+    def prob(self, p: float) -> float:
+        """P(move) -> P(event). Its own inverse, so it maps both ways."""
+        return 1.0 - p if self.is_hold else p
+
+    def move_side(self, side: Side) -> Side:
+        """The side on the market's move quote: backing a hold fades the move."""
+        return flip(side) if self.is_hold else side
+
+    def leg(self, side: Side) -> Leg:
+        return leg(self.move_side(side), self.move)
+
+    def describe(self, size: float) -> str:
+        """`25bp hike`, or `hold vs 25bp hike`."""
+        move = f"{size:g}bp {self.move}"
+        return f"hold vs {move}" if self.is_hold else move
+
+
+def toward_move(signed_bp: float, event: Event) -> tuple[float | None, Move]:
+    """A signed strip read (+ hike, - cut) as bp priced toward the event's move.
+
+    A hold follows the strip: whichever move it prices is the one the hold is
+    against. A hike or cut keeps its move, and a read toward the other one
+    comes back None -- the strip prices a different trade."""
+    if event.is_hold:
+        move: Move = "cut" if signed_bp < 0 else "hike"
+        return abs(signed_bp), move
+    toward = signed_bp * MOVE_SIGN[event.move]
+    return (toward if toward >= 0 else None), event.move
 
 
 # --------------------------------------------------------------------------
@@ -78,9 +169,10 @@ def terminal_outcomes(
     points: float,
     size: float,
     side: Side = "fade",
-    direction: Direction = "hike",
+    direction: Move = "hike",
 ) -> list[Outcome]:
-    """Step 2's two-row table."""
+    """Step 2's two-row table, on the move's quote: no move settles at 0bp,
+    the move at `size`. A hold trade passes its move and `Event.move_side`."""
     move_label = f"{size:g}bp {direction}"
     return [
         Outcome("Hold", 0.0, max_gain(points, size, side) if side == "fade" else max_loss(points, size, side)),

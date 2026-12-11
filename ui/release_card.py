@@ -33,6 +33,13 @@ def prep_card(ctx: Ctx) -> None:
         "The new level is measured against your own q; below the minimum edge a scenario "
         "reads stand down.",
         "L = market priced, S = move size, q = your probability, m = your bp move", "relprep"))
+    if M.event.is_hold:
+        ing = {"back": "backing", "fade": "fading"}
+        C.note(f"The card reprices the quote, so it works in the {M.move_direction}: bp of "
+               f"{M.move_direction} priced and P({M.move_direction}). "
+               f"{ing[M.trade_side].title()} the hold is {ing[M.level_side]} the "
+               f"{M.move_direction}, so every level, q, leg and P&L below is that trade's; "
+               f"your P(hold) is 1 − q.")
 
     saved = store.load_release_cards()
     days = release_prep.upcoming_tier1(M.calendar_events, M.as_of)
@@ -234,13 +241,14 @@ def _moves(ctx: Ctx, day, card: dict, base_ctx) -> None:
                 f"rp:{day.key}:q:{name}", None if stored is None else round(stored * 100.0, 1),
                 label=f"{name.title()} q (%)", min_value=0.0, max_value=100.0, step=1.0,
                 format="%.1f", placeholder="—" if panel_q is None else f"{panel_q:.0%} unchanged",
-                help="Your probability of the move if this prints. Blank = the print does not "
-                     "move your view.")
+                help=f"Your probability of the {M.move_direction} if this prints. Blank = the "
+                     "print does not move your view.")
             scen_q[name] = None if typed is None else float(typed) / 100.0
     with q2:
         st.number_input("Base q (%)", value=None if panel_q is None else round(panel_q * 100, 1),
                         format="%.1f", disabled=True, placeholder="—",
-                        help="The sidebar's q: in line means nobody learned anything.")
+                        help=f"The sidebar's P({M.move_direction}): in line means nobody "
+                             "learned anything.")
     with q4:
         C.note("Each column sizes on its own q, so a print that moves you with the market "
                "shows the smaller position it deserves.")
@@ -269,7 +277,7 @@ def _moves(ctx: Ctx, day, card: dict, base_ctx) -> None:
 def _playbook(ctx: Ctx, day, card: dict, base_ctx, market_bp) -> None:
     M, P = ctx.M, ctx.P
     C.sub("The playbook")
-    entry = float(M.points)
+    entry = float(base_ctx.points)          # the quote: bp of the move priced
     mk = f"rp:{day.key}:mode"
     st.session_state.setdefault(mk, card["mode"])
     mode = C.choice(

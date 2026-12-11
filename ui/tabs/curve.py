@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import streamlit as st
 
-from core import clock
+from core import clock, pricing
 from core import strip as stripmod
 from data import rba
 from ui import charts
@@ -168,22 +168,44 @@ def _interbank(ctx: Ctx, sp, spot: float, live, asof_fig: C.Fig) -> None:
         live_bp = mine.cum_bp if cumulative else mine.step_bp
         size = float(t.get("size") or 25)
         typed = t.get("points")
+        # The strip is signed (+ hike, - cut); points priced are bp TOWARD the
+        # trade's move. Compare on the strip's sign, and write back toward the
+        # move: writing `abs(live_bp)` put a priced CUT into a hike trade's
+        # points, and the difference compared a signed read with an unsigned one.
+        event = M.event
+        toward, live_move = pricing.toward_move(live_bp, event)
+        typed_signed = None if typed is None else float(typed) * pricing.MOVE_SIGN[event.move]
         figs, act = st.columns([3, 1], vertical_alignment="center")
         with figs:
             C.board([
                 C.Fig("Priced now", f"{live_bp:+.2f}bp",
                       f"{live_bp / size:+.2f} moves of {size:.0f}bp" if cumulative
                       else f"{mine.prob:.1%} of a {size:.0f}bp move"),
-                C.Fig("You have typed", f"{typed:+.2f}bp" if typed is not None else "--",
-                      "sidebar → Points priced"),
-                *([C.Fig("Difference", f"{live_bp - float(typed):+.2f}bp", "live minus typed",
-                         pnl_colour(live_bp - float(typed), P))] if typed is not None else []),
+                C.Fig("You have typed",
+                      f"{typed_signed:+.2f}bp" if typed_signed is not None else "--",
+                      f"sidebar → Points priced, {event.move}"),
+                *([C.Fig("Difference", f"{live_bp - typed_signed:+.2f}bp", "live minus typed",
+                         pnl_colour(live_bp - typed_signed, P))]
+                  if typed_signed is not None else []),
             ])
         with act:
-            if st.button("Use the live number", type="primary", width="stretch"):
-                t["points"] = round(abs(live_bp), 2)
+            if st.button("Use the live number", type="primary", width="stretch",
+                         disabled=toward is None,
+                         help="Writes the live read into Points priced, as bp of the move."
+                              + (" A hold follows the strip to whichever move it prices."
+                                 if event.is_hold else "")):
+                t["points"] = round(toward, 2)
+                if event.is_hold:
+                    t["against"] = live_move
                 mark_dirty()
                 st.rerun()
+        other = "cut" if event.move == "hike" else "hike"
+        if toward is None:
+            C.note(f"The strip prices a {other} here, not a {event.move}. Switch the sidebar's "
+                   f"Event to {other} (or hold vs {other}) to trade it.")
+        elif event.is_hold and live_move != event.move and abs(live_bp) > 1e-9:
+            C.note(f"The strip prices a {live_move}, not the {event.move} this hold is set "
+                   f"against. Using the live number moves it to hold vs {live_move}.")
         if cumulative:
             C.note(f"Cumulative move from spot across the {len(M.horizon)} undecided meetings "
                    f"in {M.contract_label}'s window.")

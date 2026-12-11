@@ -6,11 +6,57 @@ from datetime import date
 
 import streamlit as st
 
-from core import moves, rba_calendar, sizing
+from core import moves, pricing, rba_calendar, sizing
 from state import store
 from ui import components as C
 from ui import sources as src
 from ui.context import mark_dirty
+
+
+#: The Event dropdown. A hold is held against one move, so it is two options;
+#: state keeps `direction` and, for a hold, `against`.
+EVENTS = ("hike", "cut", "hold:hike", "hold:cut")
+EVENT_LABELS = {"hike": "hike", "cut": "cut",
+                "hold:hike": "hold vs hike", "hold:cut": "hold vs cut"}
+
+
+def event_key(t: dict) -> str:
+    """The dropdown option a saved trade reads as."""
+    e = pricing.Event.of(t.get("direction"), t.get("against"))
+    return f"hold:{e.move}" if e.is_hold else e.move
+
+
+def set_event(t: dict, option: str) -> None:
+    """Write a dropdown option back as `direction` (+ `against` for a hold)."""
+    if option.startswith("hold:"):
+        t["direction"], t["against"] = "hold", option.split(":", 1)[1]
+    else:
+        t["direction"] = option
+        t.pop("against", None)
+
+
+def leg_line(t: dict, horizon: list) -> str:
+    """The trade in one line: the leg, and what each outcome pays.
+
+    Written for every event, so the receive/pay word is never inferred from
+    the side alone -- fading a cut pays, backing a hold against a hike
+    receives."""
+    event = pricing.Event.of(t.get("direction"), t.get("against"))
+    side: pricing.Side = "back" if t.get("side") == "back" else "fade"
+    size = float(t.get("size") or 25.0)
+    head = f"**{event.leg(side).title()}**"
+    pts = t.get("points")
+    if pts is None:
+        return f"{head} — {side} {event.describe(size)}"
+    pts = float(pts)
+    if len(horizon) > 1:
+        fewer = event.move_side(side) == "fade"
+        return (f"{head} — {side} {event.describe(size)} across {len(horizon)} meetings: "
+                f"{'fewer' if fewer else 'more'} {event.move}s than the "
+                f"{pts / size:.2f} priced wins")
+    still, move = pricing.terminal_outcomes(pts, size, event.move_side(side), event.move)
+    return (f"{head} — {still.label.lower()} {still.pnl:+g}bp · {move.label} {move.pnl:+g}bp · "
+            f"market {event.prob(pts / size):.0%} {event.name}")
 
 
 def _or(value, default):
@@ -44,8 +90,11 @@ def render(meetings: list[rba_calendar.Meeting], today: date) -> tuple[str, dict
 
         key, S = _meeting(meetings, today)
         as_of = _as_of(S, today)
-        t = _trade(S)
+        t, leg_slot = _trade(S)
         horizon = _sizing(S, t, key, meetings, as_of)
+        # Filled once the contract is known: a multi-meeting contract is a
+        # count of moves, not one decision's two outcomes.
+        leg_slot.caption(leg_line(t, horizon))
         _view(S, t, horizon)
         st.divider()
         _save(key, S)
@@ -126,19 +175,27 @@ def _as_of(S: dict, today: date) -> date:
     return as_of
 
 
-def _trade(S: dict) -> dict:
+def _trade(S: dict):
     C.sub("Trade")
     t = S.setdefault("trade", {})
     c1, c2 = st.columns(2)
     with c1:
-        t["direction"] = st.selectbox("Event", ["hike", "cut"],
-                                      index=0 if t.get("direction", "hike") == "hike" else 1,
-                                      on_change=mark_dirty)
+        option = st.selectbox(
+            "Event", EVENTS, index=EVENTS.index(event_key(t)), format_func=EVENT_LABELS.get,
+            on_change=mark_dirty,
+            help="What you back or fade. A hold is priced against one move, the one the "
+                 "strip prices: 5bp of hike priced is an 80% hold. Backing the hold is "
+                 "fading that move. The Board holds at most meetings, so this is often "
+                 "the natural way to state the view.")
+        set_event(t, option)
+    event = pricing.Event.of(t.get("direction"), t.get("against"))
     with c2:
         sides = ["fade", "back"]
-        t["side"] = st.selectbox("Side", sides, index=sides.index(t.get("side", "fade")),
-                                 help="Fade = sell the event (receive). Back = buy it.",
-                                 on_change=mark_dirty)
+        t["side"] = st.selectbox(
+            "Side", sides, index=sides.index(t.get("side") if t.get("side") in sides else "fade"),
+            help=f"Back = the {event.name} is more likely than priced. Fade = less likely. "
+                 "The line below names the leg: receive or pay.",
+            on_change=mark_dirty)
     c3, c4 = st.columns(2)
     with c3:
         # Left empty rather than 0 -- "not priced yet" is a different statement
@@ -146,11 +203,15 @@ def _trade(S: dict) -> dict:
         t["points"] = st.number_input(
             "Points priced",
             value=float(t["points"]) if t.get("points") is not None else None,
-            step=0.5, format="%.2f", placeholder="not priced", on_change=mark_dirty)
+            step=0.5, format="%.2f", placeholder="not priced", on_change=mark_dirty,
+            help=f"bp of the {event.move} the market prices, as the strip shows it."
+                 + (f" A hold reads its complement: 5bp of {event.move} on a 25bp move "
+                    "is an 80% hold." if event.is_hold else ""))
     with c4:
         t["size"] = st.number_input("Move size (bp)", value=float(t.get("size") or 25.0),
                                     step=5.0, format="%.0f", min_value=1.0, on_change=mark_dirty)
-    return t
+    leg_slot = st.empty()
+    return t, leg_slot
 
 
 def _sizing(S: dict, t: dict, key: str, meetings, as_of: date) -> list:
@@ -224,6 +285,8 @@ def _sizing(S: dict, t: dict, key: str, meetings, as_of: date) -> list:
 
 def _view(S: dict, t: dict, horizon: list) -> None:
     pr = S.setdefault("probability", {})
+    event = pricing.Event.of(t.get("direction"), t.get("against"))
+    side: pricing.Side = "back" if t.get("side") == "back" else "fade"
     multi = len(horizon) > 1
     if multi:
         pr.setdefault("mode", "decomposition")
@@ -241,12 +304,13 @@ def _view(S: dict, t: dict, horizon: list) -> None:
         # across two, or points typed above n moves, took the whole page down.
         cap = float(n * size)
         view_bp = st.number_input(
-            f"Cumulative bp by {horizon[-1].label}",
+            f"Cumulative {event.move} bp by {horizon[-1].label}",
             value=min(max(float(round(stored_bp, 2)), 0.0), cap),
             min_value=0.0, max_value=cap, step=0.5, format="%.2f",
             on_change=mark_dirty,
-            help="Basis points of cumulative moves you expect by this date. Opens on "
-                 "what the strip prices; moving it off that is your view.")
+            help=f"Basis points of cumulative {event.move}s you expect by this date. Opens "
+                 "on what the strip prices; moving it off that is your view."
+                 + (" Backing a hold is a view below the strip." if event.is_hold else ""))
         mv["moves"] = view_bp / size
         mv["coherence"] = st.selectbox(
             "Cycle coherence", list(moves.COHERENCE),
@@ -256,10 +320,10 @@ def _view(S: dict, t: dict, horizon: list) -> None:
             on_change=mark_dirty,
             help="How much meetings move together. Widens the range, never shifts the mean.")
         v = moves.summarise(float(t["points"]), size, n, mv["moves"],
-                            t.get("side", "fade"), mv["coherence"])
+                            event.move_side(side), mv["coherence"])
         lo, hi = v.interval(0.80)
         st.caption(f"**{v.moves_you * size:.1f}bp** vs **{v.points:.1f}bp** priced — "
-                   f"{v.moves_you:.2f} vs {v.moves_priced:.2f} moves across {n} meetings · "
+                   f"{v.moves_you:.2f} vs {v.moves_priced:.2f} {event.move}s across {n} meetings · "
                    f"80% range **{lo}–{hi}** · {horizon[0].label} → {horizon[-1].label}")
         return
 
@@ -281,14 +345,22 @@ def _view(S: dict, t: dict, horizon: list) -> None:
             help="Given the candidates vote yes, how likely enough of the rest of the Board "
                  "joins them.") / 100
         derived = pr["p_bloc"] * pr["p_centre"]
-        st.caption(f"Decomposition: {pr['p_bloc']:.0%} × {pr['p_centre']:.0%} = **{derived:.1%}**")
+        st.caption(f"Decomposition: {pr['p_bloc']:.0%} × {pr['p_centre']:.0%} = **{derived:.1%}**"
+                   + (f" {event.move} → {event.prob_label} **{event.prob(derived):.1%}**"
+                      if event.is_hold else ""))
         pr["override_q"] = derived
     else:
+        # Stored as P(move) for every event, so the vote read and the frame
+        # stay one view; a hold is typed, and shown, as its complement.
         derived = _or(pr.get("p_bloc"), 0.25) * _or(pr.get("p_centre"), 0.40)
         start = pr.get("override_q") if pr.get("override_q") is not None else derived
-        pr["override_q"] = st.number_input(
-            "Recorded estimate q (%)", value=float(round(start * 100, 2)),
-            min_value=0.0, max_value=100.0, step=1.0, format="%.2f", on_change=mark_dirty) / 100
+        typed = st.number_input(
+            f"Your {event.prob_label} (%)" if event.is_hold else "Recorded estimate q (%)",
+            value=float(round(event.prob(start) * 100, 2)),
+            min_value=0.0, max_value=100.0, step=1.0, format="%.2f", on_change=mark_dirty,
+            help=(f"Kept as P({event.move}) = 1 − this, the number the vote read is in."
+                  if event.is_hold else None)) / 100
+        pr["override_q"] = event.prob(typed)
 
 
 def _save(key: str, S: dict) -> None:

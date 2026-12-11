@@ -185,6 +185,11 @@ h4 { font-size: 0.8rem  !important; margin: 0.5rem 0 0.15rem !important; }
   padding-top: 0 !important; padding-bottom: 0 !important;
 }
 [data-testid="stMain"] [data-testid="stButtonGroup"] button { min-height: 30px; }
+/* A checkbox in a row of boxes (Path: "Stop is review only") takes the
+   control height, its tick centred on the boxes' midline. */
+.st-key-path_review_stop [data-testid="stCheckbox"] {
+  height: 30px; display: flex; align-items: center;
+}
 
 [class*="st-key-bar_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
   flex: 0 0 auto !important; width: auto !important; min-width: 0 !important;

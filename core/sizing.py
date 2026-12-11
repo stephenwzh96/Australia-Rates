@@ -370,6 +370,13 @@ class Rung:
     delta_growth_share: float | None
     growth_per_10k: float | None    # growth-share bought per $10k more at risk
     is_selected: bool = False
+    lot_loss: float = 0.0           # what the whole lots lose in the bad state
+
+    @property
+    def at_risk(self) -> float:
+        """The loss the limit is checked against: the Kelly dollars, or the
+        rounded lots' own loss when rounding carried them higher."""
+        return max(self.max_loss, self.lot_loss)
 
     @property
     def status(self) -> str:
@@ -480,9 +487,14 @@ def build_ladder(points: float, size: float, q: float, side: Side = "fade",
             expected_pnl=ev_bp * position_dv01,
             growth=g, growth_share=share,
             annualised=annualised_growth(g, bets_per_year),
-            within_daily_limit=risked <= daily_limit,
+            # The lots are rounded to the nearest whole one, so the loss they
+            # actually carry can sit a little above `risked`: the veto has to
+            # hold for the position put on, not only for the Kelly dollars.
+            within_daily_limit=(risked <= daily_limit
+                                and contracts * loss_per_contract <= daily_limit + 1e-6),
             delta_loss=d_loss, delta_growth_share=d_share, growth_per_10k=per_10k,
             is_selected=selected is not None and abs(mult - selected) < 1e-6,
+            lot_loss=contracts * loss_per_contract,
         ))
         prev_loss, prev_share = risked, share
 
