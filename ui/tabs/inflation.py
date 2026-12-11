@@ -14,7 +14,6 @@ from ui import charts
 from ui import components as C
 from ui import inflation_panels as panels
 from ui import sources as src
-from core import publication as pub
 from ui.context import Ctx
 
 

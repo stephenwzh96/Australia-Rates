@@ -1,0 +1,24 @@
+# Tool settings only: the app runs from requirements.txt, not as a package.
+
+[tool.pytest.ini_options]
+# Without this a bare `pytest` also collects the copies of the suite inside
+# agent worktrees under .claude/.
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [".claude", "data/cache", "data/snapshots", "meetings"]
+
+[tool.ruff.lint.per-file-ignores]
+# Unused loop variables kept for readability where the index names the step.
+"ui/charts.py" = ["B007"]
+"ui/labour_panels.py" = ["B007"]
+"core/dispersion.py" = ["B007"]
+
+[tool.ruff.lint]
+# Pyflakes, syntax errors, and the bugbear checks that find real bugs.
+# B023 is off: the loop closures are called inside their own iteration.
+# B905 is off: the zips pair series already cut to one length.
+select = ["F", "E9", "B"]
+ignore = ["B023", "B905", "B008"]

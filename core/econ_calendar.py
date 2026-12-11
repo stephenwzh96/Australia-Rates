@@ -55,7 +55,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from .rba_calendar import SMP_MONTHS, Meeting
+from .rba_calendar import Meeting
 
 LOOKBACK_DAYS = 120
 

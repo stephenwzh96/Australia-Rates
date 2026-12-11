@@ -59,7 +59,6 @@ import requests
 from core.contracts import MONTH_CODES, ib_contract_code, ir_contract_code
 
 from . import asx_snapshots, cache
-from .common import Observation
 from core import clock
 
 BASE = ("https://asx.api.markitdigital.com/asx-research/1.0/"

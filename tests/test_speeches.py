@@ -574,7 +574,6 @@ def test_needs_sign_in_ignores_failures_a_sign_in_would_not_fix():
 def test_an_auth_failure_reaches_the_caller_as_that_message(monkeypatch):
     """End to end through the adapter: the CLI's in-band code comes back as
     the sentence the UI matches on, not as the SDK's generic wrapper."""
-    import asyncio
     from data import agent
 
     async def boom(*_a, **_k):

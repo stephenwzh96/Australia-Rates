@@ -390,7 +390,7 @@ def test_daily_limit_vetoes_rather_than_sizes():
 # actually present in the shipped code, not a hypothetical.
 # ==========================================================================
 
-from core import model, montecarlo, volatility          # noqa: E402
+from core import model, volatility          # noqa: E402
 from state import store                                 # noqa: E402
 
 
