@@ -480,3 +480,12 @@ def test_published_precision_sets_the_decimals():
     from ui import labour_panels as tab
     assert tab._decimals(0.1) == 1 and tab._decimals(0.01) == 2 and tab._decimals(0.0) == 2
     assert tab._decimals(1.0) == 1      # a whole-number series still shows one decimal
+
+
+def test_a_replay_never_shows_a_due_date_behind_its_as_of():
+    """The replay cut waits for the release rule's certain date, so a typical
+    date already past (WPI ≈ 17 Nov, replaying 25 Nov) gives way to it."""
+    from ui import labour_panels as tab
+    wpi = labor.BY_KEY["wpi"]
+    assert tab._due(wpi, date(2026, 9, 1)) == date(2026, 11, 17)          # live: typical
+    assert tab._due(wpi, date(2026, 9, 1), date(2026, 11, 25)) > date(2026, 11, 25)

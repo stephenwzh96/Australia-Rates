@@ -241,11 +241,16 @@ def slack_and_diffusion(ctx: Ctx):
     return start
 
 
-def _due(ind: labor.Indicator, month: date) -> date:
+def _due(ind: labor.Indicator, month: date, as_of: date | None = None) -> date:
     """Roughly when `ind` prints `month`: its release lag on from the month
-    -- from the survey month, for a quarterly survey's carried month."""
+    -- from the survey month, for a quarterly survey's carried month. In a
+    replay the cut waits for the release rule's later, certain date, so a
+    typical date already behind `as_of` gives way to that rule date."""
     ref = labor.survey_month(month, ind.quarterly) if ind.quarterly else month
-    return ref + timedelta(days=ind.lag_for(ref))
+    due = ref + timedelta(days=ind.lag_for(ref))
+    if as_of is not None and due <= as_of:
+        due = max(due, pub.public_on(labor.LAG_FAMILY[ind.lag_for(ref)], ref))
+    return due
 
 
 def _waiting_on(live, month, window: int, as_of: date, P) -> list[tuple[str, str, str | None]]:
@@ -265,7 +270,7 @@ def _waiting_on(live, month, window: int, as_of: date, P) -> list[tuple[str, str
                 release = labor.RELEASE_NAMES[labor.LAG_LABOUR_FORCE]
                 due = nxt + timedelta(days=labor.LAG_LABOUR_FORCE)
             else:
-                release, due = ind.release_for(nxt), _due(ind, nxt)
+                release, due = ind.release_for(nxt), _due(ind, nxt, as_of)
             pending.setdefault(release, []).append(due)
     if not pending:
         return [(f"{nxt:%b %Y}", "complete", P.good)]
