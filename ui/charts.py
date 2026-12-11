@@ -4561,3 +4561,67 @@ def published_votes(decisions, p: Palette) -> tuple[alt.LayerChart, alt.LayerCha
         fontSize=10, fontWeight=600, color=p.ink_secondary).encode(
         x=x, y=alt.datum(9.25), text="split:N")
     return top, _apply(alt.layer(majority, dissent, split), p, 178)
+
+
+# ------------------------------------------------- meeting-spread history
+
+#: Fewest kept closes before the spread history draws its mean and sigma
+#: washes -- `core.meeting_spreads.Z_MIN_POINTS`, the z-scores' own floor.
+SPREAD_SIGMA_MIN = 10
+
+
+def spread_history_chart(series: list[tuple[date, float]], p: Palette,
+                         now: tuple[date, float] | None = None,
+                         decisions: tuple[date, ...] = (),
+                         height: int = 200) -> alt.LayerChart:
+    """One cell of the meeting-spread matrix through time, in bp, off the
+    settlements the app keeps (`data.asx_snapshots`): the kept closes over the
+    window's mean and its 1 and 2 sigma washes, a dashed rule at each RBA
+    decision inside the window, the zero line when the range crosses it, and
+    today's live cell as an amber dot, which the kept closes do not have yet.
+    The US chart, without its right-hand sigma axis. Dates stamp at noon
+    (`_midday`) so a DST-start day cannot slip a close onto the day before."""
+    df = pd.DataFrame(series, columns=["date", "bp"])
+    xs = list(df["date"]) + ([now[0]] if now else [])
+    xfmt, xticks = _gs_time_format(xs)
+    df = _midday(df, "date")
+    x = alt.X("date:T", axis=alt.Axis(title=None, format=xfmt, tickCount=xticks,
+                                      labelColor=p.muted, gridColor=p.grid))
+    y = alt.Y("bp:Q", axis=alt.Axis(title="bp", format="+.0f", titleColor=p.muted,
+                                    labelColor=p.muted, gridColor=p.grid),
+              scale=alt.Scale(nice=True, padding=0.06, zero=False))
+    tips = [alt.Tooltip("date:T", title="Date", format="%d %b %Y"),
+            alt.Tooltip("bp:Q", title="Spread (bp)", format="+.2f")]
+    layers = []
+    vals = list(df["bp"]) + ([now[1]] if now else [])
+    if vals and min(vals) <= 0 <= max(vals):
+        layers.append(alt.Chart(pd.DataFrame({"bp": [0.0]})).mark_rule(
+            color=p.baseline, strokeWidth=1, strokeDash=[4, 3]).encode(y="bp:Q"))
+    if len(df) >= SPREAD_SIGMA_MIN:
+        mu, sd = float(df["bp"].mean()), float(df["bp"].std(ddof=1))
+        if sd and not math.isnan(sd):
+            bands = pd.DataFrame({"bp": [mu - 2 * sd, mu - sd], "hi": [mu + 2 * sd, mu + sd]})
+            layers.append(alt.Chart(bands).mark_rect(color=p.positive, opacity=0.08).encode(
+                y=alt.Y("bp:Q", title="bp"), y2="hi:Q"))
+            layers.append(alt.Chart(pd.DataFrame({"bp": [mu]})).mark_rule(
+                color=p.positive, strokeWidth=1, strokeDash=[3, 3], opacity=0.6).encode(
+                y=alt.Y("bp:Q", title="bp")))
+    marks = [d for d in decisions if xs and min(xs) <= d <= max(xs)]
+    if marks:
+        dec = _midday(pd.DataFrame({"date": marks, "t": ["RBA"] * len(marks)}), "date")
+        layers.append(alt.Chart(dec).mark_rule(
+            color=p.muted, strokeWidth=1, strokeDash=[2, 3]).encode(x="date:T"))
+        layers.append(alt.Chart(dec).mark_text(
+            align="left", dx=3, fontSize=9, color=p.muted, baseline="top").encode(
+            x="date:T", y=alt.value(2), text="t:N"))
+    layers.append(alt.Chart(df).mark_line(
+        strokeWidth=LINE_WIDTH, interpolate="monotone", color=p.positive,
+        point=alt.OverlayMarkDef(size=18, color=p.positive)).encode(x=x, y=y, tooltip=tips))
+    if now is not None:
+        dot = _midday(pd.DataFrame({"date": [now[0]], "bp": [now[1]]}), "date")
+        layers.append(alt.Chart(dot).mark_point(
+            filled=True, size=46, color=p.select, stroke=p.surface, strokeWidth=1).encode(
+            x="date:T", y="bp:Q",
+            tooltip=[alt.Tooltip("date:T", title="Live", format="%d %b %Y"),
+                     alt.Tooltip("bp:Q", title="Spread (bp)", format="+.2f")]))
+    return _apply(alt.layer(*layers), p, height)

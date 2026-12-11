@@ -73,7 +73,7 @@ Two further finds matter for the inflation tab:
 | SR3 scenario price grid | SR3 + SOFR fixings | **IR scenario grid**: 100 − (90-day mean cash under the path + held BBSW basis) | ASX IR, RBA F1 | Close: same desk tool, IR settlement maths | done |
 | Calendar spreads, where the algebra closes | SR3 | Same on IR | ASX IR | Exact | done |
 | Instrument history: one contract's trailing 6 months, "move bp" vs EFFR | Yahoo daily closes | ASX publishes **no** contract history (its `days` parameter is inert). (a) Settlement-rate history: AONIA for IB, BBSW for IR, against today's strip. (b) **New:** a daily snapshot of every ASX settlement, accrued to disk from now on, so a real contract history builds up | RBA F1 daily; own snapshots | (a) Substitute, (b) Exact once accrued | (a) done, (b) build |
-| Meeting spread matrix | ZQ / SR3 | Same: one row per meeting (IB), one per contract (IR) | ASX | Exact | done |
+| Meeting spread matrix | ZQ / SR3 | Same: one row per RBA meeting (RBA-dated OIS forwards off the IB strip) or per IB contract (capture-weighted), one per contract on IR (90-day share; the residual is BBSW-OIS basis). Per-meeting view and decision carry ladder in bp and A$/lot. Spread history, z-scores and decision-day reactions wait on 10 kept settlement days | ASX; own snapshots | Exact (history once accrued) | done |
 
 ---
 
