@@ -257,3 +257,47 @@ when every input is live. As in the US, say so; do not oversell.
 10. Curve: daily settlement snapshots.
 11. Agent tabs, once §16 is decided.
 12. Code review, then the front-end design pass.
+
+---
+
+## 18. December 2026 pass (branch `parity-dec-2026`)
+
+What the FOMC app gained after the first parity pass, brought across with the
+Australian instruments, and what the pass found in the Australian data.
+
+### Functionality
+
+| US change | AU version | Grade |
+|---|---|---|
+| Hold as a tradeable event (`pricing.Event`) | Same engine. A hold is priced against the one move the IB strip prices: backing it is fading that move, so every figure is the mirrored move trade's or its complement. It matters more here than in the US: the Board holds at most meetings | Exact |
+| Review-only stop | Same. The Monte Carlo and stop-cost split then score the target alone, with the stop at the market bound | Exact |
+| Scenario grid remembers its settings | On the IR (bank bill) grid: paths, size, direction, contracts and a typed BBSW − cash basis, in a local `meetings/.ui_prefs.json` | Exact |
+| Sidebar open on every load, row-built level panels, compact/outlined table cells, multi-colour legend glyphs | Same | Exact |
+
+### Calculation fixes (each live on the strip as it stood)
+
+- **"Use the live number"** wrote `abs()` of the step: with the strip pricing a
+  0.74bp cut for February 2027 it typed 0.74bp of *cut* into a *hike* trade. It
+  now writes bp toward the trade's own move and refuses an opposite-sign read.
+- **Pay or receive.** The export headline called every fade a receive (fading a
+  cut pays), and the release card priced a cut's flat legs as a hike's. One
+  rule, `pricing.leg`, now feeds every surface.
+- **Daily-limit veto on lots.** Rounding to the nearest lot could carry the
+  loss past the daily cap while the rung still read "pass". The veto checks the
+  lots actually put on, on IB (A$24.66) and on IR at its level-dependent DV01.
+
+### Data the pass found had moved
+
+- **Labour Force, Australia, Detailed ceased** with its March 2026 release (the
+  ABS consolidated it into Labour Force from April 2026 data). Table 14a went
+  with it, so medium-term unemployment had sat at March 2026 for seven months.
+  It now continues from **UDJ1** (the old UM2 pivot, in the consolidated
+  release), summed over the states and spliced onto 14a: the two agree within
+  1.1k a bucket except Aug 2016 – Sep 2018, where UDJ1 puts the one-month
+  boundary in months and 14a in weeks.
+- **Job tenure (Table 17)**, the job-switching proxy, has no spreadsheet
+  successor (TableBuilder only). Marked discontinued at the February 2026
+  quarter rather than carried as a stale reading.
+- **The Board page renamed its external seats** "External Member" (from
+  "Non-executive Member"), and the roster parse read the nine-member Board as
+  three. Both words are read.
