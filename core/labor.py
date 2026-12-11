@@ -318,7 +318,13 @@ def release_timing(ind: Indicator, shown: date | None,
 #: here and every row dates from its release family's fixed lag.
 MAX_RELEASE_LAG = timedelta(days=150)
 
-CODE_LAG = {c: ind.lag_days for ind in INDICATORS for c in ind.codes}
+#: A numerator prints with its indicator's release. A denominator is a Labour
+#: Force aggregate (employment, the unemployed) and prints with the Labour
+#: Force whatever it divides: dated by the vacancy rule instead, the V/U
+#: ratio's unemployed would hold the ratio a month or more behind the vacancy
+#: survey it carries.
+CODE_LAG = {**{ind.denominator: LAG_LABOUR_FORCE for ind in INDICATORS if ind.denominator},
+            **{c: ind.lag_days for ind in INDICATORS for c in ind.series}}
 
 #: Each release lag names a family in `core.publication`, whose rule (exact
 #: Labour Force dates where known, otherwise a late rule) dates the print.

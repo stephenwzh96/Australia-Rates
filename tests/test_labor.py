@@ -65,6 +65,20 @@ def test_quarterly_carried_months_print_with_their_survey():
     assert labor.survey_month(date(2026, 11, 1), 2) == date(2026, 11, 1)
 
 
+def test_a_denominator_prints_with_the_labour_force():
+    """The V/U ratio's unemployed are a Labour Force series: October's print by
+    28 Nov on the late rule, so October's ratio -- the August survey carried
+    over October's unemployed -- is out on 1 Dec, not at the end of December
+    on the vacancy rule."""
+    from ui.sources import _quarter_fill
+    assert labor.CODE_FAMILY["UNEMP"] == labor.pub.LABOUR_FORCE
+    assert labor.CODE_FAMILY["EMP"] == labor.pub.LABOUR_FORCE
+    data = {"VAC": _quarter_fill([(date(2026, 8, 1), 325.0)]),
+            "UNEMP": [(date(2026, m, 1), 700.0 + m) for m in (8, 9, 10)]}
+    cut = labor.as_published(data, date(2026, 12, 1), {})
+    assert labor.transform(labor.BY_KEY["vu"], cut)[-1][0] == date(2026, 10, 1)
+
+
 def test_decomposition_closes_exactly():
     stocks = {"L": _monthly(date(2020, 1, 1), [1000, 1002, 1005, 1004]),
               "U": _monthly(date(2020, 1, 1), [50, 52, 51, 53]),
