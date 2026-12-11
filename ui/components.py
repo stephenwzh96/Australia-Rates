@@ -104,8 +104,13 @@ def table(headers: Sequence[str], rows: Iterable[Sequence[object]],
           colours: dict[tuple[int, int], str] | None = None,
           row_bg: dict[int, str] | None = None,
           cell_bg: dict[tuple[int, int], str] | None = None,
-          nowrap: bool = False) -> None:
-    """Compact HTML table. `mark_rows` get the ▸ prefix and bold treatment."""
+          nowrap: bool = False, compact: bool = False,
+          outline: dict[tuple[int, int], str] | None = None,
+          dotted: dict[tuple[int, int], str] | None = None) -> None:
+    """Compact HTML table. `mark_rows` get the ▸ prefix and bold treatment.
+    `compact` tightens type and padding for a table in a narrow side column.
+    `outline` rings single cells -- the one a panel elsewhere is showing;
+    `dotted` rings them dotted, for cells worth a look but not on show."""
     cols = {i for i in numeric}
     cell_colour = colours or {}
     bg = row_bg or {}
@@ -125,14 +130,20 @@ def table(headers: Sequence[str], rows: Iterable[Sequence[object]],
         for c_i, cell in enumerate(row):
             colour = cell_colour.get((r_i, c_i))
             fill = cell_fill.get((r_i, c_i))
+            ring = (outline or {}).get((r_i, c_i))
+            dots = (dotted or {}).get((r_i, c_i))
             bits = ([f"color:{colour}"] if colour else []) + (
-                [f"background:{fill}"] if fill else [])
+                [f"background:{fill}"] if fill else []) + (
+                [f"box-shadow:inset 0 0 0 1.5px {ring}"] if ring else []) + (
+                [f"outline:1.5px dotted {dots};outline-offset:-2px"] if dots and not ring
+                else [])
             style = f' style="{";".join(bits)}"' if bits else ""
             tds.append(
                 f'<td class="{"n" if c_i in cols else ""}"{style}>{cell if isinstance(cell, str) and cell.startswith("<") else html.escape(str(cell))}</td>'
             )
         body.append(f"<tr{cls}{style_attr}>{''.join(tds)}</tr>")
-    tbl = (f'<table class="fomc-table{" nowrap" if nowrap else ""}">'
+    tbl = (f'<table class="fomc-table{" nowrap" if nowrap else ""}'
+           f'{" compact" if compact else ""}">'
            f'<thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table>')
     # Always inside a scroller: a figure column never wraps, so in a narrow
     # column the table is wider than its column and, unscrolled, slid under the
@@ -220,13 +231,18 @@ def reads(items: Sequence[tuple[str, str]]) -> None:
 
 def legend(items: Sequence[tuple[str, str]]) -> None:
     """A small inline colour key: [(label, css-colour), ...], with an optional
-    third item per entry: a text glyph, or an image data URI drawn as an icon."""
+    third item per entry: a text glyph, or an image data URI drawn as an icon.
+    A glyph with a list of colours is drawn once in each, set close together --
+    one key entry for a mark that takes several colours on the chart."""
     parts = []
     for item in items:
         label, colour = item[0], item[1]
         glyph = item[2] if len(item) > 2 else None
         swatch = (f'<img class="fomc-legend-icon" src="{html.escape(glyph)}" alt="">'
                   if glyph and glyph.startswith("data:image/") else
+                  '<span class="fomc-legend-mark fomc-legend-marks">' + "".join(
+                      f'<span style="color:{c}">{html.escape(glyph)}</span>' for c in colour)
+                  + '</span>' if glyph and isinstance(colour, (list, tuple)) else
                   f'<span class="fomc-legend-mark" style="color:{colour}">'
                   f'{html.escape(glyph)}</span>' if glyph else
                   f'<span class="fomc-legend-dot" style="background:{colour}"></span>')
