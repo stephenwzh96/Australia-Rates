@@ -54,8 +54,7 @@ def trend(ctx: Ctx, start) -> None:
                "except where marked original.")
 
 
-def dispersion_panel(ctx: Ctx) -> None:
-    P = ctx.P
+def dispersion_heading() -> None:
     C.heading("CPI inflation dispersion", "quarterly change vs share of the basket above it",
               help=(r"x_t = 100\sum_c w_{c,t-1}\,\mathbb{1}[\pi_{c,t} > \pi_t] \qquad y_t = \pi_t",
                     "Each quarter is one point: the basket's change against the CPI weight whose "
@@ -66,15 +65,29 @@ def dispersion_panel(ctx: Ctx) -> None:
                     f"balanced share = {dispersion.BALANCED_SHARE:.0f}% · y is the basket "
                     "re-aggregated on its own (previous-quarter) weights — see core.dispersion",
                     "cpidisp"))
+
+
+def dispersion_body(ctx: Ctx, chart_col, stat_col) -> None:
+    """The scatter into `chart_col`, its era readings and note into `stat_col`:
+    the Inflation tab lays the panel out row by row beside the breadth one."""
     cpi = src.cpi_published(ctx.as_of)
     if not cpi.get("classes"):
-        st.info("The CPI expenditure classes are not loaded.")
+        with chart_col:
+            st.info("The CPI expenditure classes are not loaded.")
         return
     disp = dispersion.from_classes(cpi["classes"], cpi["weights"])
     if not disp.ok:
-        st.info("Not enough quarters to place the scatter.")
+        with chart_col:
+            st.info("Not enough quarters to place the scatter.")
         return
-    st.altair_chart(charts.cpi_dispersion(disp, P, label_months=4), width="stretch", theme=None)
+    with chart_col:
+        st.altair_chart(charts.cpi_dispersion(disp, ctx.P, label_months=4), width="stretch",
+                        theme=None)
+    with stat_col:
+        _dispersion_figures(cpi, disp)
+
+
+def _dispersion_figures(cpi: dict, disp) -> None:
     C.stat_row([(reg.label, "—" if reg.fit is None else f"{reg.fit.balanced_annualised:.1f}%",
                  None) for reg in disp.regimes])
     latest = f"Latest data: {disp.latest.month:%b %Y} quarter · " if disp.latest else ""

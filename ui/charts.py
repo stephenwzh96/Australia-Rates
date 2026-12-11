@@ -4303,12 +4303,14 @@ def taylor_heatmap_table(heat, p: Palette) -> str:
         f"<span class='gt'>&nbsp;· bands of 50bp either side of "
         f"{heat.funds_rate:.2f}%, the Atlanta Fed's shading scheme</span></div>")
 
-    return (f"<table class='fomc-trheat'>"
+    # Inside a scroller: eight NAIRU columns are wider than a half-width
+    # column, and unscrolled the grid slid under the verdict rail.
+    return (f"<div class='fomc-scroll'><table class='fomc-trheat'>"
             f"<thead><tr><th class='nm'>Real neutral rate (r*)</th>"
             f"<th class='ax' colspan='{len(th.GAP_COLUMNS)}'>"
             f"NAIRU (u*) the unemployment gap is measured against</th></tr>"
             f"<tr><th class='nm'></th>{head}</tr></thead>"
-            f"<tbody>{''.join(body)}</tbody></table>{legend}")
+            f"<tbody>{''.join(body)}</tbody></table></div>{legend}")
 
 
 def smp_cash_path(points, p: Palette, latest_label: str, prior_label: str,
