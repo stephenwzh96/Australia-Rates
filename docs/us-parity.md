@@ -328,7 +328,8 @@ Australian instruments, and what the pass found in the Australian data.
 ### Waiting on data, not code
 
 - Spread history, z-scores and decision-day reactions need ten kept ASX
-  settlement days; five are kept so far. ASX publishes no contract history.
+  settlement days; four were kept by 11 Dec 2026, one for each day the app
+  was opened. ASX publishes no contract history.
 - Per-contract volatility in the recs brief uses a contract's own kept
   settlements from ten on; until then the 3-month BBSW proxy, named as such.
 - "What to watch" rows carry no actuals: the Australian calendar events hold
