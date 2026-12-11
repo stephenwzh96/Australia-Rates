@@ -25,9 +25,13 @@ from __future__ import annotations
 import statistics
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from typing import TYPE_CHECKING
 
 from . import clock
 from . import publication as pub
+
+if TYPE_CHECKING:                       # labor_nowcast imports this module
+    from .labor_nowcast import Estimate, Nowcast
 
 #: The percentile pool. 2000 rather than the US 1995: the gross flows start in
 #: Sep 2007 and NAB capacity in 2000, so an earlier start would rank most rows
@@ -69,10 +73,29 @@ class Indicator:
     note: str = ""
     lag_days: int = LAG_LABOUR_FORCE    # reference month -> print day
     source: str = "ABS Labour Force"
+    #: 0 for a monthly series. A quarterly one names the month of each calendar
+    #: quarter (1-3) its survey is dated on; `ui.sources` carries the reading
+    #: across the two months after it, so a monthly tally reads it as standing
+    #: for its quarter, and those carried months print with the survey.
+    quarterly: int = 0
+    #: The last reference month a discontinued series will ever have. Once that
+    #: has printed, the row shows at its last reading and leaves the month gate
+    #: and the nowcast: no month waits on, or estimates, a print that will not come.
+    ended: date | None = None
 
     @property
     def codes(self) -> tuple[str, ...]:
         return self.series + ((self.denominator,) if self.denominator else ())
+
+    @property
+    def step(self) -> int:
+        """Months between two of its own observations."""
+        return 3 if self.quarterly else 1
+
+    def is_survey_month(self, m: date) -> bool:
+        """Whether month `m` is one a quarterly survey is dated on (always
+        true of a monthly series)."""
+        return not self.quarterly or (m.month - 1) % 3 + 1 == self.quarterly
 
     @property
     def release(self) -> str:
@@ -89,10 +112,11 @@ INDICATORS: tuple[Indicator, ...] = (
               note="The margin that turns first: young workers are hired last and "
                    "let go first."),
     Indicator("mtu", "Medium-Term Unemp", ("MTU",), -1, "level",
-              lag_days=LAG_LF_DETAILED, source="ABS LF Detailed",
+              lag_days=LAG_LF_DETAILED, source="ABS LF Detailed (14a), then UDJ1",
               note="Unemployed one to twelve months, % of the labour force -- the "
                    "duration the RBA reads, since the long-term pool moves on a "
-                   "multi-year horizon. Stops at Mar 2026 with the survey changes."),
+                   "multi-year horizon. Table 14a to Mar 2026, when Labour Force, "
+                   "Detailed ceased; the Labour Force's UDJ1 pivot from April."),
     Indicator("f_nu", "NILF to Unemp Flow", ("F_NU",), -1, "level", approximate=True,
               lag_days=LAG_LF_DETAILED, source="ABS gross flows (LMS1)",
               note="Entrants landing in unemployment rather than a job, as a share "
@@ -124,10 +148,10 @@ INDICATORS: tuple[Indicator, ...] = (
               note="Full-time employment as a share of all employment: firms convert "
                    "part-time to full-time when they are short of labour."),
     Indicator("vac", "Vacancies, % of LF", ("VAC_LF",), +1, "level",
-              lag_days=LAG_VACANCIES, source="RBA H5 (ABS Job Vacancies)",
+              lag_days=LAG_VACANCIES, source="RBA H5 (ABS Job Vacancies)", quarterly=2,
               note="Quarterly survey; the 2008-09 suspension is a gap, not a zero."),
     Indicator("vu", "Vacancies per Unemployed", ("VAC",), +1, "share",
-              denominator="UNEMP", lag_days=LAG_VACANCIES,
+              denominator="UNEMP", lag_days=LAG_VACANCIES, quarterly=2,
               source="RBA H5 (ABS Job Vacancies)",
               note="The Beveridge-curve tightness ratio, in vacancies per 100 "
                    "unemployed."),
@@ -140,11 +164,15 @@ INDICATORS: tuple[Indicator, ...] = (
               note="Stands in for the regional Fed employment surveys, which have no "
                    "Australian equivalent on a free feed."),
     Indicator("switch", "Job-Switching Rate", ("SWITCH",), +1, "level", approximate=True,
-              lag_days=LAG_LF_DETAILED, source="ABS LF Detailed",
+              lag_days=LAG_LF_DETAILED, source="ABS LF Detailed", quarterly=2,
+              ended=date(2026, 2, 1),
               note="Employed under a year with their current employer -- the "
-                   "nearest Australian series to a quits rate. Quarterly."),
+                   "nearest Australian series to a quits rate. Quarterly, dated on "
+                   "its survey month. Discontinued: the ABS ceased Labour Force, "
+                   "Detailed after March 2026 and its job-tenure table (6291017) has "
+                   "no spreadsheet successor, so February 2026 is the last reading."),
     Indicator("wpi", "Wage Price Index, y/y", ("WPI",), +1, "level", lag_days=LAG_WPI,
-              source="RBA H4", approximate=True,
+              source="RBA H4", approximate=True, quarterly=3,
               note="Wages still moving is the bargaining-power read the US takes from "
                    "the zero-wage-growth share."),
     Indicator("sent", "Consumer Sentiment", ("SENT",), +1, "level", approximate=True,
@@ -175,10 +203,16 @@ class Reading:
     current_value: float | None     # transformed units, for the tooltip
     as_of: date | None
     n_obs: int
+    estimate: "Estimate | None" = None      # set when the current value is a nowcast
+    pct_band: tuple[float, float] | None = None     # its likely range: the central 68%
 
     @property
     def ok(self) -> bool:
         return self.current_pct is not None
+
+    @property
+    def estimated(self) -> bool:
+        return self.estimate is not None
 
     @property
     def travel(self) -> str:
@@ -285,7 +319,13 @@ def release_timing(ind: Indicator, shown: date | None,
 #: here and every row dates from its release family's fixed lag.
 MAX_RELEASE_LAG = timedelta(days=150)
 
-CODE_LAG = {c: ind.lag_days for ind in INDICATORS for c in ind.codes}
+#: A numerator prints with its indicator's release. A denominator is a Labour
+#: Force aggregate (employment, the unemployed) and prints with the Labour
+#: Force whatever it divides: dated by the vacancy rule instead, the V/U
+#: ratio's unemployed would hold the ratio a month or more behind the vacancy
+#: survey it carries.
+CODE_LAG = {**{ind.denominator: LAG_LABOUR_FORCE for ind in INDICATORS if ind.denominator},
+            **{c: ind.lag_days for ind in INDICATORS for c in ind.series}}
 
 #: Each release lag names a family in `core.publication`, whose rule (exact
 #: Labour Force dates where known, otherwise a late rule) dates the print.
@@ -293,6 +333,17 @@ LAG_FAMILY = {LAG_LABOUR_FORCE: pub.LABOUR_FORCE, LAG_LF_DETAILED: pub.LF_DETAIL
               LAG_VACANCIES: pub.VACANCIES, LAG_NAB: pub.NAB,
               LAG_SENTIMENT: pub.WESTPAC_MI, LAG_WPI: pub.WPI}
 CODE_FAMILY = {c: LAG_FAMILY[lag] for c, lag in CODE_LAG.items()}
+
+#: Each quarterly series' survey month in its quarter, by code (denominators
+#: are monthly and are not in it).
+CODE_QUARTER = {c: ind.quarterly for ind in INDICATORS if ind.quarterly for c in ind.series}
+
+
+def survey_month(d: date, quarterly: int) -> date:
+    """The survey month a quarterly reading dated in month `d` carries: `d`
+    itself on a survey month, else the one or two months before it."""
+    m = date(d.year, d.month, 1)
+    return _months_before(m, ((m.month - 1) % 3 + 1 - quarterly) % 3)
 
 
 def as_published(data: dict[str, list[tuple[date, float]]], as_of: date | None,
@@ -304,7 +355,10 @@ def as_published(data: dict[str, list[tuple[date, float]]], as_of: date | None,
     An observation counts from the day it was first published where that is
     known (`first_release`), else from its release family's rule in
     `core.publication` -- exact Labour Force days from `exact_lf`, a late rule
-    otherwise. The result is already cut: pass it on with `as_of=None`.
+    otherwise. A quarterly survey's carried months print with the survey: an
+    August vacancy reading carried into October was public when August's was,
+    not two months after October. The result is already cut: pass it on with
+    `as_of=None`.
     """
     if as_of is None:
         return data
@@ -312,11 +366,13 @@ def as_published(data: dict[str, list[tuple[date, float]]], as_of: date | None,
     for code, rows in data.items():
         fr = first_release.get(code) or {}
         family = CODE_FAMILY.get(code, pub.LABOUR_FORCE)
+        phase = CODE_QUARTER.get(code)
         kept = []
         for d, v in rows:
             rel = fr.get(d)
+            ref = survey_month(d, phase) if phase else d
             printed = (rel if rel is not None and rel - d <= MAX_RELEASE_LAG
-                       else pub.public_on(family, d, exact_lf))
+                       else pub.public_on(family, ref, exact_lf))
             if printed <= as_of:
                 kept.append((d, v))
         out[code] = kept
@@ -350,17 +406,28 @@ def complete_month(data: dict[str, list[tuple[date, float]]],
     with some indicators on it and others still a month behind. An indicator
     with no data at all is left out rather than blanking the rest.
     """
-    months = [m for m in (indicator_month(ind, data, change_months) for ind in INDICATORS)
-              if m is not None]
+    months = gating_months(data, change_months)
+    return min(months.values()) if months else None
+
+
+def gating_months(data: dict[str, list[tuple[date, float]]],
+                  change_months: int = CHANGE_MONTHS) -> dict[str, date]:
+    """The latest month of every indicator that holds a month back, by key.
+
+    Left out: a row with no data; a discontinued row that has printed its last
+    reading (job switching, whose ABS table ended with LF Detailed in March
+    2026); and a row whose source has stopped without notice, which would
+    otherwise hold every other row back to its last month -- more than
+    STALL_MONTHS behind the newest, it is shown with its last reading, flagged
+    as stalled. The nowcast estimates only rows in this set.
+    """
+    months = {ind.key: indicator_month(ind, data, change_months) for ind in INDICATORS}
+    months = {k: m for k, m in months.items()
+              if m is not None and not _has_ended(BY_KEY[k], m)}
     if not months:
-        return None
-    # A row whose source has stopped -- the Labour Force Detailed rows froze at
-    # the April 2026 survey changes -- would otherwise hold every other row back
-    # to its last month. More than STALL_MONTHS behind the newest, it is left out
-    # of the gate and shown with its last reading, flagged as stalled.
-    newest = max(months)
-    live = [m for m in months if _months_between(m, newest) <= STALL_MONTHS]
-    return min(live)
+        return {}
+    newest = max(months.values())
+    return {k: m for k, m in months.items() if _months_between(m, newest) <= STALL_MONTHS}
 
 
 #: How far a row may trail the newest month before it stops gating the rest.
@@ -371,16 +438,29 @@ def _months_between(a: date, b: date) -> int:
     return (b.year * 12 + b.month) - (a.year * 12 + a.month)
 
 
+def _has_ended(ind: Indicator, month: date | None) -> bool:
+    return ind.ended is not None and month is not None and month >= ind.ended
+
+
+def discontinued(data: dict[str, list[tuple[date, float]]],
+                 change_months: int = CHANGE_MONTHS) -> list[Indicator]:
+    """Discontinued indicators whose last reading has printed."""
+    return [ind for ind in INDICATORS
+            if _has_ended(ind, indicator_month(ind, data, change_months))]
+
+
 def stalled(data: dict[str, list[tuple[date, float]]],
             change_months: int = CHANGE_MONTHS) -> list[Indicator]:
-    """Indicators whose latest month trails the newest by more than STALL_MONTHS."""
+    """Indicators whose latest month trails the newest by more than STALL_MONTHS
+    (a discontinued one is listed by `discontinued` instead)."""
     months = {ind.key: indicator_month(ind, data, change_months) for ind in INDICATORS}
-    have = [m for m in months.values() if m is not None]
+    have = [m for k, m in months.items() if m is not None and not _has_ended(BY_KEY[k], m)]
     if not have:
         return []
     newest = max(have)
     return [BY_KEY[k] for k, m in months.items()
-            if m is not None and _months_between(m, newest) > STALL_MONTHS]
+            if m is not None and not _has_ended(BY_KEY[k], m)
+            and _months_between(m, newest) > STALL_MONTHS]
 
 
 def through_month(data: dict[str, list[tuple[date, float]]],
@@ -436,13 +516,27 @@ def transform(ind: Indicator, data: dict[str, list[tuple[date, float]]],
     return base
 
 
+def _with_estimates(ind: Indicator, rows: list[tuple[date, float]],
+                    nowcast: "Nowcast | None") -> list[tuple[date, float]]:
+    """`rows` with the nowcast's estimates appended past the last print, so an
+    estimate is ranked and compared exactly as its print will be."""
+    if nowcast is None or not rows:
+        return rows
+    last = rows[-1][0]
+    return rows + sorted((m, e.value) for m, e in nowcast.estimates.get(ind.key, {}).items()
+                         if m > last)
+
+
 def assess(ind: Indicator, data: dict[str, list[tuple[date, float]]],
            base_start: date = BASE_START,
            change_months: int = CHANGE_MONTHS,
-           as_of: date | None = None) -> Reading:
-    """One indicator's current and year-ago slack percentile."""
+           as_of: date | None = None,
+           nowcast: "Nowcast | None" = None) -> Reading:
+    """One indicator's current and year-ago slack percentile. With a nowcast,
+    an indicator the provisional month still waits on reads its estimate."""
     rows = [r for r in transform(ind, data, change_months, as_of)
             if r[0] >= base_start]
+    rows = _with_estimates(ind, rows, nowcast)
     if len(rows) < MIN_RANK_OBS:
         return Reading(ind, None, None, None, None, len(rows))
 
@@ -454,22 +548,27 @@ def assess(ind: Indicator, data: dict[str, list[tuple[date, float]]],
         pct = percentile_rank(pool, value)
         return pct if ind.direction > 0 else 100.0 - pct
 
+    est = nowcast.estimate(ind.key, latest_date) if nowcast else None
+    current = est.percentile(pool[:-1]) if est else oriented(latest_value)
     return Reading(
         indicator=ind,
-        current_pct=oriented(latest_value),
+        current_pct=current,
         year_ago_pct=oriented(prior[1]) if prior else None,
         current_value=latest_value,
         as_of=latest_date,
         n_obs=len(rows),
+        estimate=est,
+        pct_band=est.percentile_band(pool[:-1]) if est else None,
     )
 
 
 def dashboard(data: dict[str, list[tuple[date, float]]],
               base_start: date = BASE_START,
               change_months: int = CHANGE_MONTHS,
-              as_of: date | None = None) -> list[Reading]:
+              as_of: date | None = None,
+              nowcast: "Nowcast | None" = None) -> list[Reading]:
     """Every indicator, in the source chart's order."""
-    return [assess(ind, data, base_start, change_months, as_of)
+    return [assess(ind, data, base_start, change_months, as_of, nowcast)
             for ind in INDICATORS]
 
 
@@ -495,6 +594,12 @@ class HeatCell:
     month: date                 # reference month, keyed to the first
     pct: float | None           # slack-oriented percentile, None = nothing printed
     value: float | None         # transformed units, for the tooltip
+    estimate: "Estimate | None" = None      # set on a nowcast cell
+    band: tuple[float, float] | None = None # a nowcast's likely range: the central 68%
+
+    @property
+    def estimated(self) -> bool:
+        return self.estimate is not None
 
 
 @dataclass(frozen=True)
@@ -530,8 +635,12 @@ class Heatmap:
 
 
 def _heat_row(ind: Indicator, rows: list[tuple[date, float]],
-              months: tuple[date, ...]) -> HeatRow:
-    """One indicator's percentile for each month on the axis."""
+              months: tuple[date, ...],
+              estimates: "dict[date, Estimate] | None" = None) -> HeatRow:
+    """One indicator's percentile for each month on the axis. An estimate
+    fills only a cell nothing has printed in, and is ranked as its print would
+    be -- against the printed pool plus itself -- so the printed cells beside
+    it never move."""
     by_month = _monthly(rows)
     if len(by_month) < MIN_RANK_OBS:
         return HeatRow(ind, tuple(HeatCell(m, None, None) for m in months),
@@ -542,19 +651,25 @@ def _heat_row(ind: Indicator, rows: list[tuple[date, float]],
         pct = percentile_rank(pool, value)
         return pct if ind.direction > 0 else 100.0 - pct
 
-    cells = tuple(
-        HeatCell(m, oriented(by_month[m]) if m in by_month else None,
-                 by_month.get(m))
-        for m in months)
-    return HeatRow(ind, cells, len(by_month))
+    def cell(m: date) -> HeatCell:
+        if m in by_month:
+            return HeatCell(m, oriented(by_month[m]), by_month[m])
+        est = (estimates or {}).get(m)
+        if est is None:
+            return HeatCell(m, None, None)
+        return HeatCell(m, est.percentile(pool), est.value, est, est.percentile_band(pool))
+
+    return HeatRow(ind, tuple(cell(m) for m in months), len(by_month))
 
 
 def heatmap(data: dict[str, list[tuple[date, float]]],
             base_start: date = BASE_START,
             change_months: int = CHANGE_MONTHS,
             as_of: date | None = None,
-            months: int = HEATMAP_MONTHS) -> Heatmap:
-    """Every indicator's slack percentile across the last `months` months."""
+            months: int = HEATMAP_MONTHS,
+            nowcast: "Nowcast | None" = None) -> Heatmap:
+    """Every indicator's slack percentile across the last `months` months,
+    with the nowcast's estimates in the cells still waiting on a print."""
     prepared = [
         (ind, [r for r in transform(ind, data, change_months, as_of)
                if r[0] >= base_start])
@@ -567,7 +682,9 @@ def heatmap(data: dict[str, list[tuple[date, float]]],
         latest = date(anchor.year, anchor.month, 1)
     axis = tuple(_months_before(latest, months - 1 - k) for k in range(months))
     return Heatmap(months=axis,
-                   rows=tuple(_heat_row(ind, rows, axis) for ind, rows in prepared))
+                   rows=tuple(_heat_row(ind, rows, axis,
+                                        nowcast.estimates.get(ind.key) if nowcast else None)
+                              for ind, rows in prepared))
 
 
 DIFFUSION_SMOOTH = 3
@@ -581,6 +698,7 @@ class DiffusionPoint:
     mom: float | None       # share tightening vs last month, smoothed, 0-100
     yoy: float | None       # share tightening vs a year ago, smoothed, 0-100
     n: int                  # indicators reporting
+    provisional: bool = False   # the month counts nowcast votes
 
 
 def _monthly(rows: list[tuple[date, float]]) -> dict[date, float]:
@@ -592,14 +710,22 @@ def _monthly(rows: list[tuple[date, float]]) -> dict[date, float]:
 
 
 def _votes(series: dict[str, dict[date, float]],
-           when: date, months_back: int) -> dict[str, float]:
+           when: date, months_back: int,
+           nowcast: "Nowcast | None" = None) -> dict[str, float]:
     """Each reporting indicator's vote over `months_back`: 1 improved, a half
-    unchanged, 0 deteriorated -- "improved" in that series' own direction."""
+    unchanged, 0 deteriorated -- "improved" in that series' own direction.
+
+    A nowcast indicator votes its EXPECTATION, the probability it improved, so
+    a share of these votes is the share's own expected value."""
     prior_month = _months_before(when, months_back)
     out: dict[str, float] = {}
     for key, rows in series.items():
         now, prior = rows.get(when), rows.get(prior_month)
         if now is None or prior is None:
+            continue
+        est = nowcast.estimate(key, when) if nowcast else None
+        if est is not None:
+            out[key] = est.vote_change() if months_back == 1 else est.vote_against(prior)
             continue
         move = (now - prior) * BY_KEY[key].direction
         out[key] = 1.0 if move > 0 else 0.5 if move == 0 else 0.0
@@ -618,28 +744,37 @@ def _share_tightening(series: dict[str, dict[date, float]],
 
 
 def _indicator_series(data: dict[str, list[tuple[date, float]]], change_months: int,
-                      as_of: date | None) -> dict[str, dict[date, float]]:
-    """Every indicator that has data, transformed and one value per month."""
+                      as_of: date | None,
+                      nowcast: "Nowcast | None" = None) -> dict[str, dict[date, float]]:
+    """Every indicator that has data, transformed and one value per month,
+    with any nowcast estimates in the months nothing has printed."""
     series = {ind.key: _monthly(transform(ind, data, change_months, as_of))
               for ind in INDICATORS}
+    if nowcast is not None:
+        for key, by_month in nowcast.estimates.items():
+            if series.get(key):
+                for m, est in by_month.items():
+                    series[key].setdefault(m, est.value)
     return {k: v for k, v in series.items() if v}
 
 
 def _monthly_votes(data: dict[str, list[tuple[date, float]]], change_months: int,
-                   as_of: date | None) -> list[tuple[date, dict[str, float], dict[str, float]]]:
+                   as_of: date | None, nowcast: "Nowcast | None" = None
+                   ) -> list[tuple[date, dict[str, float], dict[str, float]]]:
     """(month, month-over-month votes, year-over-year votes) for every month
     enough indicators report. The headline and its channel decomposition both
     read this one tally, so the two cannot drift apart."""
-    return _tally(_indicator_series(data, change_months, as_of))
+    return _tally(_indicator_series(data, change_months, as_of, nowcast), nowcast)
 
 
-def _tally(series: dict[str, dict[date, float]]
+def _tally(series: dict[str, dict[date, float]], nowcast: "Nowcast | None" = None
            ) -> list[tuple[date, dict[str, float], dict[str, float]]]:
     if not series:
         return []
     out = []
     for m in sorted(set().union(*(set(v) for v in series.values()))):
-        mom, yoy = _votes(series, m, 1), _votes(series, m, YEAR_AGO_MONTHS)
+        mom = _votes(series, m, 1, nowcast)
+        yoy = _votes(series, m, YEAR_AGO_MONTHS, nowcast)
         if max(len(mom), len(yoy)) < MIN_DIFFUSION_N:
             continue
         out.append((m, mom, yoy))
@@ -649,10 +784,12 @@ def _tally(series: dict[str, dict[date, float]]
 def diffusion(data: dict[str, list[tuple[date, float]]],
               change_months: int = CHANGE_MONTHS,
               smooth: int = DIFFUSION_SMOOTH,
-              as_of: date | None = None) -> list[DiffusionPoint]:
-    """Share of indicators tightening, month-over-month and year-over-year."""
+              as_of: date | None = None,
+              nowcast: "Nowcast | None" = None) -> list[DiffusionPoint]:
+    """Share of indicators tightening, month-over-month and year-over-year.
+    With a nowcast, a provisional month counts each estimate's expected vote."""
     raw = [(m, _share(mom), _share(yoy), max(len(mom), len(yoy)))
-           for m, mom, yoy in _monthly_votes(data, change_months, as_of)]
+           for m, mom, yoy in _monthly_votes(data, change_months, as_of, nowcast)]
 
     out: list[DiffusionPoint] = []
     for i, (m, _, _, n) in enumerate(raw):
@@ -664,7 +801,8 @@ def diffusion(data: dict[str, list[tuple[date, float]]],
             vals = [w[idx] for w in window if w[idx] is not None]
             return statistics.fmean(vals) if len(vals) == smooth else None
 
-        out.append(DiffusionPoint(m, avg(1), avg(2), n))
+        out.append(DiffusionPoint(m, avg(1), avg(2), n,
+                                  provisional=bool(nowcast and nowcast.is_provisional(m))))
     return out
 
 
@@ -732,6 +870,7 @@ class Component:
     votes: tuple[float | None, ...]     # each month of the window, oldest first; None = not reporting
     now: float | None                   # the latest month's value, in the indicator's own units
     prior: float | None                 # what it is compared with: a month or a year earlier
+    estimated: tuple[bool, ...] = ()    # each month of the window: a nowcast's expected vote
 
 
 @dataclass(frozen=True)
@@ -744,13 +883,15 @@ class ChannelPoint:
     n: int                              # all indicators reporting, same month
     components: dict[str, Component] = field(default_factory=dict)   # by indicator key
     months: tuple[date, ...] = ()       # the months averaged, oldest first
+    provisional: bool = False           # the latest month counts nowcast votes
 
 
 def channel_contributions(data: dict[str, list[tuple[date, float]]],
                           basis: str = "yoy",
                           change_months: int = CHANGE_MONTHS,
                           smooth: int = DIFFUSION_SMOOTH,
-                          as_of: date | None = None) -> list[ChannelPoint]:
+                          as_of: date | None = None,
+                          nowcast: "Nowcast | None" = None) -> list[ChannelPoint]:
     """The headline diffusion index, split exactly into its channels.
 
     Each indicator's vote v is 1, a half or 0, so over the n that report
@@ -768,9 +909,9 @@ def channel_contributions(data: dict[str, list[tuple[date, float]]],
     """
     idx = {"mom": 1, "yoy": 2}[basis]
     back = {"mom": 1, "yoy": YEAR_AGO_MONTHS}[basis]
-    series = _indicator_series(data, change_months, as_of)
+    series = _indicator_series(data, change_months, as_of, nowcast)
     raw: list[tuple | None] = []
-    for row in _tally(series):
+    for row in _tally(series, nowcast):
         votes = row[idx]
         if not votes:
             raw.append(None)
@@ -801,7 +942,8 @@ def channel_contributions(data: dict[str, list[tuple[date, float]]],
             return Component(
                 contribution=statistics.fmean(w[6].get(key, (None, 0.0))[1] for w in window),
                 votes=tuple(w[6].get(key, (None, 0.0))[0] for w in window),
-                now=rows.get(when), prior=rows.get(_months_before(when, back)))
+                now=rows.get(when), prior=rows.get(_months_before(when, back)),
+                estimated=tuple(bool(nowcast and nowcast.estimate(key, w[0])) for w in window))
 
         out.append(ChannelPoint(
             when=when,
@@ -811,5 +953,6 @@ def channel_contributions(data: dict[str, list[tuple[date, float]]],
             breadth={c.key: breadth(c.key) for c in CHANNELS},
             reporting=reporting, n=n,
             components={i.key: component(i.key) for i in INDICATORS},
-            months=tuple(w[0] for w in window)))
+            months=tuple(w[0] for w in window),
+            provisional=bool(nowcast and nowcast.is_provisional(when))))
     return out

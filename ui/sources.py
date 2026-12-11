@@ -403,7 +403,12 @@ def fetch_labor_series() -> dict[str, list[tuple[date, float]]]:
         pass
     try:
         fl = flow_series()
-        out["SWITCH"] = _by_month(fl.get("switching"))
+        # `flow_series` dates each quarter on its first month for the flows
+        # chart; the tenure surveys are February, May, August and November, and
+        # the dashboard dates a reading on the month it was surveyed, so the
+        # release rule (`core.publication.LF_DETAILED`) keys on that month.
+        out["SWITCH"] = [(date(d.year, d.month + 1, 1), v)
+                         for d, v in _by_month(fl.get("switching"))]
     except Exception:
         pass
     out.update(flow_rates(gross_flows()))
@@ -415,6 +420,19 @@ def fetch_labor_series() -> dict[str, list[tuple[date, float]]]:
             out[k] = [(d, v) for d, v in _quarter_fill(out[k]) if cap is None or d <= cap
                       or d in {x for x, _ in out[k]}]
     return {k: v for k, v in out.items() if v}
+
+
+@st.cache_data(ttl=DATA_TTL, show_spinner=False)
+def labour_nowcast_backtest(as_of: date | None, change_months: int,
+                            held_out: tuple[str, ...]):
+    """The provisional-month nowcast replayed over history, for the method
+    card: each month, `held_out` withheld and estimated from the months
+    before. Cut on the as-of like the tab (`cut_as_of`), so it never scores a
+    print the page could not yet see."""
+    from core import labor, labor_nowcast
+    live = labor.as_published(fetch_labor_series(), cut_as_of(as_of), {},
+                              fetch_lf_release_dates())
+    return labor_nowcast.backtest(live, held_out, change_months=change_months)
 
 
 @st.cache_data(ttl=DATA_TTL, show_spinner=False)
